@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 
+export const MESSAGE_EXPIRATION_MS = 15 * 60 * 1000;
+
 const messageSchema = new mongoose.Schema(
   {
     senderId: {
@@ -15,9 +17,12 @@ const messageSchema = new mongoose.Schema(
     text: { type: String },
     image: { type: String },
     seen: { type: Boolean, default: false },
+    deleteAt: { type: Date },
   },
   { timestamps: true }
 );
+
+messageSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 });
 
 const Message = mongoose.model("Message", messageSchema);
 

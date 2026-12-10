@@ -1,4 +1,4 @@
-import Message from "../models/Messages.js";
+import Message, { MESSAGE_EXPIRATION_MS } from "../models/Messages.js";
 import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
 import { io, userSocketMap } from "../server.js";
@@ -61,13 +61,16 @@ export const getMessages = async (req, res) => {
         String(message.receiverId) === String(myId) && !message.seen
     );
 
+    const deleteAt = new Date(Date.now() + MESSAGE_EXPIRATION_MS);
+
     await Message.updateMany(
       { senderId: selectedUserId, receiverId: myId, seen: false },
-      { seen: true }
+      { $set: { seen: true, deleteAt } }
     );
 
     unseenMessages.forEach((message) => {
       message.seen = true;
+      message.deleteAt = deleteAt;
       notifyMessageSeen(message);
     });
 
@@ -94,6 +97,7 @@ export const markMessageAsSeen = async (req, res) => {
 
     if (!message.seen) {
       message.seen = true;
+      message.deleteAt = new Date(Date.now() + MESSAGE_EXPIRATION_MS);
       await message.save();
       notifyMessageSeen(message);
     }
