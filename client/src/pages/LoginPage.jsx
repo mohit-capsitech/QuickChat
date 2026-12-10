@@ -3,7 +3,7 @@ import assets from "../assets/assets";
 import { AuthContext } from "../../context/AuthContext";
 
 const LoginPage = () => {
-  const [currState, setCurrentState] = useState("Sign up");
+  const [currState, setCurrentState] = useState("Login");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
