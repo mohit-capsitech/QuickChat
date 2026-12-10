@@ -9,3 +9,18 @@
 ::-webkit-scrollbar {
   display: none;
 }
+
+.emoji-picker-panel {
+  background: #151515 !important;
+  opacity: 1 !important;
+  isolation: isolate;
+  z-index: 9999;
+}
+
+/* Keep the emoji picker background solid */
+.emoji-picker-panel em-emoji-picker {
+  --rgb-background: 21, 21, 21;
+  --rgb-color: 245, 245, 245;
+  --rgb-input: 40, 40, 40;
+  --rgb-hover: 60, 60, 60;
+}
