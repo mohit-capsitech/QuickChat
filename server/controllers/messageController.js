@@ -3,6 +3,16 @@ import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
 import { io, userSocketMap } from "../server.js";
 
+const notifyMessageSeen = (message) => {
+  const senderSocketId = userSocketMap[String(message.senderId)];
+
+  if (senderSocketId) {
+    io.to(senderSocketId).emit("messageSeen", {
+      _id: String(message._id),
+    });
+  }
+};
+
 // Get all users except the logged in user
 export const getUsersForSidebar = async (req, res) => {
   try {
@@ -46,10 +56,20 @@ export const getMessages = async (req, res) => {
       ],
     });
 
+    const unseenMessages = messages.filter(
+      (message) =>
+        String(message.receiverId) === String(myId) && !message.seen
+    );
+
     await Message.updateMany(
-      { senderId: selectedUserId, receiverId: myId },
+      { senderId: selectedUserId, receiverId: myId, seen: false },
       { seen: true }
     );
+
+    unseenMessages.forEach((message) => {
+      message.seen = true;
+      notifyMessageSeen(message);
+    });
 
     res.json({ success: true, messages });
   } catch (error) {
@@ -63,9 +83,91 @@ export const markMessageAsSeen = async (req, res) => {
   try {
     const { id } = req.params;
 
-    await Message.findByIdAndUpdate(id, { seen: true });
+    const message = await Message.findOne({
+      _id: id,
+      receiverId: req.user._id,
+    });
+
+    if (!message) {
+      return res.json({ success: false, message: "Message not found" });
+    }
+
+    if (!message.seen) {
+      message.seen = true;
+      await message.save();
+      notifyMessageSeen(message);
+    }
 
     res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const editMessage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { text } = req.body;
+
+    if (typeof text !== "string" || !text.trim()) {
+      return res.json({
+        success: false,
+        message: "Message text cannot be empty",
+      });
+    }
+
+    const message = await Message.findOneAndUpdate(
+      { _id: id, senderId: req.user._id },
+      { $set: { text: text.trim() } },
+      { new: true }
+    );
+
+    if (!message) {
+      return res.json({
+        success: false,
+        message: "Message not found or you cannot edit it",
+      });
+    }
+
+    const receiverSocketId = userSocketMap[String(message.receiverId)];
+    if (receiverSocketId) {
+      io.to(receiverSocketId).emit("messageUpdated", message);
+    }
+
+    res.json({ success: true, message });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const deleteMessage = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const message = await Message.findOneAndDelete({
+      _id: id,
+      senderId: req.user._id,
+    });
+
+    if (!message) {
+      return res.json({
+        success: false,
+        message: "Message not found or you cannot delete it",
+      });
+    }
+
+    const receiverSocketId = userSocketMap[String(message.receiverId)];
+    if (receiverSocketId) {
+      io.to(receiverSocketId).emit("messageDeleted", {
+        _id: message._id,
+        senderId: message.senderId,
+        receiverId: message.receiverId,
+      });
+    }
+
+    res.json({ success: true, messageId: message._id });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });

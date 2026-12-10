@@ -57,8 +57,53 @@ export const ChatProvider = ({ children }) => {
     }
   };
 
+  const editMessage = async (messageId, text) => {
+    try {
+      const { data } = await axios.put(`/api/messages/edit/${messageId}`, {
+        text,
+      });
+
+      if (data.success) {
+        setMessages((prevMessages) =>
+          prevMessages.map((message) =>
+            message._id === messageId ? data.message : message
+          )
+        );
+        return true;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+
+    return false;
+  };
+
+  const deleteMessage = async (messageId) => {
+    try {
+      const { data } = await axios.delete(
+        `/api/messages/delete/${messageId}`
+      );
+
+      if (data.success) {
+        setMessages((prevMessages) =>
+          prevMessages.filter((message) => message._id !== messageId)
+        );
+        toast.success("Message deleted");
+        return true;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+
+    return false;
+  };
+
   // Function to subscribe to messages for selected user
-  const subscribeToMessages = async (userId) => {
+  const subscribeToMessages = () => {
     if (!socket) return;
 
     socket.on("newMessage", (newMessage) => {
@@ -75,11 +120,42 @@ export const ChatProvider = ({ children }) => {
         }));
       }
     });
+
+    socket.on("messageUpdated", (updatedMessage) => {
+      if (selectedUser && updatedMessage.senderId === selectedUser._id) {
+        setMessages((prevMessages) =>
+            prevMessages.map((message) =>
+              message._id === updatedMessage._id ? updatedMessage : message
+            )
+        );
+      }
+    });
+
+    socket.on("messageDeleted", (deletedMessage) => {
+      if (selectedUser && deletedMessage.senderId === selectedUser._id) {
+        setMessages((prevMessages) =>
+            prevMessages.filter((message) => message._id !== deletedMessage._id)
+        );
+      }
+    });
+
+    socket.on("messageSeen", ({ _id }) => {
+      setMessages((prevMessages) =>
+        prevMessages.map((message) =>
+          message._id === _id ? { ...message, seen: true } : message
+        )
+      );
+    });
   };
 
   // Function to unsbscribe from messages
   const unsubscribeFromMessages = () => {
-    if (socket) socket.off("newMessage");
+    if (socket) {
+      socket.off("newMessage");
+      socket.off("messageUpdated");
+      socket.off("messageDeleted");
+      socket.off("messageSeen");
+    }
   };
 
   useEffect(() => {
@@ -94,6 +170,8 @@ export const ChatProvider = ({ children }) => {
     getUsers,
     getMessages,
     sendMessage,
+    editMessage,
+    deleteMessage,
     setSelectedUser,
     unseenMessages,
     setUnseenMessages,

@@ -6,14 +6,24 @@ import { AuthContext } from "../../context/AuthContext";
 import toast from "react-hot-toast";
 
 const ChatContainer = () => {
-  const { messages, selectedUser, setSelectedUser, sendMessage, getMessages } =
-    useContext(ChatContext);
+  const {
+    messages,
+    selectedUser,
+    setSelectedUser,
+    sendMessage,
+    getMessages,
+    editMessage,
+    deleteMessage,
+  } = useContext(ChatContext);
 
   const { authUser, onlineUsers } = useContext(AuthContext);
 
   const scrollEnd = useRef();
 
   const [input, setInput] = useState("");
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [editText, setEditText] = useState("");
 
   // Handle sending a message
   const handleSendMessage = async (e) => {
@@ -39,6 +49,27 @@ const ChatContainer = () => {
     };
 
     reader.readAsDataURL(file);
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    const text = editText.trim();
+
+    if (!text) {
+      toast.error("Message cannot be empty");
+      return;
+    }
+
+    if (await editMessage(editingMessageId, text)) {
+      setEditingMessageId(null);
+      setEditText("");
+    }
+  };
+
+  const handleDeleteMessage = async (messageId) => {
+    if (await deleteMessage(messageId)) {
+      setOpenMenuId(null);
+    }
   };
 
   useEffect(() => {
@@ -82,11 +113,15 @@ const ChatContainer = () => {
       </div>
       {/* --------- chat area --------- */}
       <div className="flex flex-col h-[calc(100%-120px)] overflow-y-scroll p-3 pb-6">
-        {messages.map((msg, index) => (
+        {messages.map((msg, index) => {
+          const isOwnMessage = msg.senderId === authUser._id;
+          const isEditing = editingMessageId === msg._id;
+
+          return (
           <div
-            key={index}
+            key={msg._id || index}
             className={`flex items-end gap-2 justify-end ${
-              msg.senderId !== authUser._id && "flex-row-reverse"
+              !isOwnMessage && "flex-row-reverse"
             }`}
           >
             {msg.image ? (
@@ -95,34 +130,108 @@ const ChatContainer = () => {
                 alt="image"
                 className="max-w-[230px] border border-gray-700 rounded-lg overflow-hidden mb-8"
               />
+            ) : isEditing ? (
+              <form
+                onSubmit={handleSaveEdit}
+                className="mb-8 flex items-center gap-2 rounded-lg bg-violet-500/30 p-2"
+              >
+                <input
+                  type="text"
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                  aria-label="Edit message"
+                  className="min-w-0 w-36 bg-transparent text-sm text-white outline-none"
+                  autoFocus
+                />
+                <button type="submit" className="text-xs text-white">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMessageId(null);
+                    setEditText("");
+                  }}
+                  className="text-xs text-gray-300"
+                >
+                  Cancel
+                </button>
+              </form>
             ) : (
               <p
                 className={`p-2 max-w-[200px] md:text-sm font-light rounded-lg mb-8 break-all bg-violet-500/30 text-white ${
-                  msg.senderId === authUser._id
-                    ? "rounded-br-none"
-                    : "rounded-bl-none"
+                  isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
                 }`}
               >
                 {msg.text}
+                {isOwnMessage && (
+                  <svg
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={`ml-1 inline-block h-4 w-4 align-text-bottom ${
+                      msg.seen ? "text-blue-400" : "text-gray-300"
+                    }`}
+                    aria-label={msg.seen ? "Read" : "Sent"}
+                  >
+                    <circle cx="8" cy="8" r="6.25" />
+                    <path d="m5.4 8.1 1.7 1.7 3.5-3.6" />
+                  </svg>
+                )}
               </p>
             )}
 
+            {isOwnMessage && !isEditing && (
+              <div className="relative mb-8">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenuId(openMenuId === msg._id ? null : msg._id)
+                  }
+                  aria-label="Message actions"
+                  aria-expanded={openMenuId === msg._id}
+                  className="rounded-full px-1 text-lg leading-none text-gray-300 hover:bg-white/10"
+                >
+                  ⋯
+                </button>
+                {openMenuId === msg._id && (
+                  <div className="absolute right-0 bottom-full z-20 mb-1 min-w-24 rounded-md border border-gray-600 bg-gray-900 py-1 shadow-lg">
+                    {msg.text && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMessageId(msg._id);
+                          setEditText(msg.text);
+                          setOpenMenuId(null);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMessage(msg._id)}
+                      className="block w-full px-3 py-1.5 text-left text-sm text-red-300 hover:bg-white/10"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="text-center text-xs">
-              <img
-                src={
-                  msg.senderId === authUser._id
-                    ? authUser?.profilePic || assets.avatar_icon
-                    : selectedUser?.profilePic || assets.avatar_icon
-                }
-                alt="profile"
-                className="w-7 rounded-full"
-              />
               <p className="text-gray-500">
                 {formatMessageTime(msg.createdAt)}
               </p>
             </div>
           </div>
-        ))}
+          );
+        })}
         <div ref={scrollEnd}></div>
       </div>
 
