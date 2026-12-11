@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { AuthContext } from "./AuthContext";
 import toast from "react-hot-toast";
 
@@ -9,6 +15,7 @@ export const ChatProvider = ({ children }) => {
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
   const [unseenMessages, setUnseenMessages] = useState({});
+  const [typingUsers, setTypingUsers] = useState({});
 
   const { socket, axios } = useContext(AuthContext);
 
@@ -102,14 +109,31 @@ export const ChatProvider = ({ children }) => {
     return false;
   };
 
+  const emitTyping = useCallback(
+    (isTyping) => {
+      if (!socket?.connected || !selectedUser) return;
+
+      socket.emit("typing", {
+        receiverId: selectedUser._id,
+        isTyping,
+      });
+    },
+    [selectedUser, socket]
+  );
+
   // Function to subscribe to messages for selected user
   const subscribeToMessages = () => {
     if (!socket) return;
 
-    socket.on("newMessage", (newMessage) => {
+    const handleNewMessage = (newMessage) => {
+      setTypingUsers((prevTypingUsers) => ({
+        ...prevTypingUsers,
+        [newMessage.senderId]: false,
+      }));
+
       if (selectedUser && newMessage.senderId === selectedUser._id) {
-        newMessage.seen = true;
-        setMessages((prevMessages) => [...prevMessages, newMessage]);
+        const seenMessage = { ...newMessage, seen: true };
+        setMessages((prevMessages) => [...prevMessages, seenMessage]);
         axios.put(`/api/messages/mark/${newMessage._id}`);
       } else {
         setUnseenMessages((prevUnseenMessages) => ({
@@ -119,48 +143,64 @@ export const ChatProvider = ({ children }) => {
             : 1,
         }));
       }
-    });
+    };
 
-    socket.on("messageUpdated", (updatedMessage) => {
+    const handleMessageUpdated = (updatedMessage) => {
       if (selectedUser && updatedMessage.senderId === selectedUser._id) {
         setMessages((prevMessages) =>
-            prevMessages.map((message) =>
-              message._id === updatedMessage._id ? updatedMessage : message
-            )
+          prevMessages.map((message) =>
+            message._id === updatedMessage._id ? updatedMessage : message
+          )
         );
       }
-    });
+    };
 
-    socket.on("messageDeleted", (deletedMessage) => {
+    const handleMessageDeleted = (deletedMessage) => {
       if (selectedUser && deletedMessage.senderId === selectedUser._id) {
         setMessages((prevMessages) =>
-            prevMessages.filter((message) => message._id !== deletedMessage._id)
+          prevMessages.filter((message) => message._id !== deletedMessage._id)
         );
       }
-    });
+    };
 
-    socket.on("messageSeen", ({ _id }) => {
+    const handleMessageSeen = ({ _id }) => {
       setMessages((prevMessages) =>
         prevMessages.map((message) =>
           message._id === _id ? { ...message, seen: true } : message
         )
       );
-    });
-  };
+    };
 
-  // Function to unsbscribe from messages
-  const unsubscribeFromMessages = () => {
-    if (socket) {
-      socket.off("newMessage");
-      socket.off("messageUpdated");
-      socket.off("messageDeleted");
-      socket.off("messageSeen");
-    }
+    const handleTyping = ({ senderId, isTyping }) => {
+      setTypingUsers((prevTypingUsers) => ({
+        ...prevTypingUsers,
+        [senderId]: Boolean(isTyping),
+      }));
+    };
+
+    const handleDisconnect = () => {
+      setTypingUsers({});
+    };
+
+    socket.on("newMessage", handleNewMessage);
+    socket.on("messageUpdated", handleMessageUpdated);
+    socket.on("messageDeleted", handleMessageDeleted);
+    socket.on("messageSeen", handleMessageSeen);
+    socket.on("typing", handleTyping);
+    socket.on("disconnect", handleDisconnect);
+
+    return () => {
+      socket.off("newMessage", handleNewMessage);
+      socket.off("messageUpdated", handleMessageUpdated);
+      socket.off("messageDeleted", handleMessageDeleted);
+      socket.off("messageSeen", handleMessageSeen);
+      socket.off("typing", handleTyping);
+      socket.off("disconnect", handleDisconnect);
+    };
   };
 
   useEffect(() => {
-    subscribeToMessages();
-    return () => unsubscribeFromMessages();
+    return subscribeToMessages();
   }, [socket, selectedUser]);
 
   const value = {
@@ -172,6 +212,8 @@ export const ChatProvider = ({ children }) => {
     sendMessage,
     editMessage,
     deleteMessage,
+    emitTyping,
+    typingUsers,
     setSelectedUser,
     unseenMessages,
     setUnseenMessages,

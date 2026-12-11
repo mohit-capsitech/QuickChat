@@ -16,6 +16,8 @@ const ChatContainer = () => {
     getMessages,
     editMessage,
     deleteMessage,
+    emitTyping,
+    typingUsers,
   } = useContext(ChatContext);
 
   const { authUser, onlineUsers } = useContext(AuthContext);
@@ -25,12 +27,39 @@ const ChatContainer = () => {
   const emojiPickerRef = useRef();
   const inputSelectionRef = useRef({ start: 0, end: 0 });
   const isSendingRef = useRef(false);
+  const typingTimeoutRef = useRef(null);
 
   const [input, setInput] = useState("");
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [openMenuId, setOpenMenuId] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editText, setEditText] = useState("");
+
+  const stopTyping = () => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    emitTyping(false);
+  };
+
+  const handleTyping = (value) => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+    }
+
+    if (!value.trim()) {
+      typingTimeoutRef.current = null;
+      emitTyping(false);
+      return;
+    }
+
+    emitTyping(true);
+    typingTimeoutRef.current = setTimeout(() => {
+      typingTimeoutRef.current = null;
+      emitTyping(false);
+    }, 1000);
+  };
 
   // Handle sending a message
   const handleSendMessage = async (e) => {
@@ -39,6 +68,7 @@ const ChatContainer = () => {
 
     isSendingRef.current = true;
     const text = input.trim();
+    stopTyping();
     setInput("");
 
     try {
@@ -55,6 +85,7 @@ const ChatContainer = () => {
     const cursor = start + emoji.length;
 
     setInput(nextInput);
+    handleTyping(nextInput);
     inputSelectionRef.current = { start: cursor, end: cursor };
     setEmojiPickerOpen(false);
     window.requestAnimationFrame(() => {
@@ -118,6 +149,15 @@ const ChatContainer = () => {
       getMessages(selectedUser._id);
     }
   }, [selectedUser]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+      emitTyping(false);
+    };
+  }, [emitTyping, selectedUser]);
 
   useEffect(() => {
     if (scrollEnd.current && messages) {
@@ -191,7 +231,7 @@ const ChatContainer = () => {
                 <img
                   src={msg.image}
                   alt="image"
-                  className="max-w-[230px] border border-gray-700 rounded-lg overflow-hidden mb-8"
+                  className="max-w-58 border border-gray-700 rounded-lg overflow-hidden mb-8"
                 />
               ) : isEditing ? (
                 <form
@@ -222,7 +262,7 @@ const ChatContainer = () => {
                 </form>
               ) : (
                 <p
-                  className={`p-2 max-w-[200px] md:text-sm font-light rounded-lg mb-8 break-all bg-violet-500/30 text-white ${isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
+                  className={`p-2 max-w-50 md:text-sm font-light rounded-lg mb-8 break-all bg-violet-500/30 text-white ${isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
                     }`}
                 >
                   {msg.text}
@@ -293,6 +333,15 @@ const ChatContainer = () => {
             </div>
           );
         })}
+        {typingUsers[selectedUser._id] && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="mb-8 text-xs text-gray-300"
+          >
+            {selectedUser.fullName} is typing...
+          </p>
+        )}
         <div ref={scrollEnd}></div>
       </div>
 
@@ -350,6 +399,7 @@ const ChatContainer = () => {
             }}
             onChange={(e) => {
               setInput(e.target.value);
+              handleTyping(e.target.value);
               inputSelectionRef.current = {
                 start: e.target.selectionStart,
                 end: e.target.selectionEnd,
