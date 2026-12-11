@@ -24,6 +24,7 @@ const ChatContainer = () => {
   const inputRef = useRef();
   const emojiPickerRef = useRef();
   const inputSelectionRef = useRef({ start: 0, end: 0 });
+  const isSendingRef = useRef(false);
 
   const [input, setInput] = useState("");
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -34,10 +35,17 @@ const ChatContainer = () => {
   // Handle sending a message
   const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (input.trim() === "") return null;
+    if (isSendingRef.current || input.trim() === "") return;
 
-    await sendMessage({ text: input.trim() });
+    isSendingRef.current = true;
+    const text = input.trim();
     setInput("");
+
+    try {
+      await sendMessage({ text });
+    } finally {
+      isSendingRef.current = false;
+    }
   };
 
   const handleInsertEmoji = (emoji) => {
