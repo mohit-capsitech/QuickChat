@@ -42,6 +42,7 @@ export const AuthProvider = ({ children }) => {
     const newSocket = io(backendUrl, {
       auth: { token: socketToken },
       autoConnect: false,
+      transports: ["websocket"]
     });
 
     socketRef.current = newSocket;
