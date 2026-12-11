@@ -52,10 +52,6 @@ export const AuthProvider = ({ children }) => {
       setOnlineUsers(userIds);
     });
 
-    newSocket.on("disconnect", () => {
-      setOnlineUsers([]);
-    });
-
     newSocket.on("connect_error", (error) => {
       toast.error(error.message);
     });

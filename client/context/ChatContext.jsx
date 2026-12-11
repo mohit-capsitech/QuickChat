@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { AuthContext } from "./AuthContext";
@@ -16,6 +17,8 @@ export const ChatProvider = ({ children }) => {
   const [selectedUser, setSelectedUser] = useState(null);
   const [unseenMessages, setUnseenMessages] = useState({});
   const [typingUsers, setTypingUsers] = useState({});
+  const getMessagesRequestRef = useRef(0);
+  const seenMessageIdsRef = useRef(new Set());
 
   const { socket, axios } = useContext(AuthContext);
 
@@ -35,11 +38,28 @@ export const ChatProvider = ({ children }) => {
 
   // Function to get messages for selected user
   const getMessages = async (userId) => {
+    const requestId = ++getMessagesRequestRef.current;
+    setMessages([]);
+
     try {
       const { data } = await axios.get(`/api/messages/${userId}`);
 
-      if (data.success) {
-        setMessages(data.messages);
+      if (data.success && requestId === getMessagesRequestRef.current) {
+        setMessages((previousMessages) => {
+          const messagesById = new Map(
+            data.messages.map((message) => [message._id, message])
+          );
+
+          previousMessages.forEach((message) => {
+            if (!messagesById.has(message._id)) {
+              messagesById.set(message._id, message);
+            }
+          });
+
+          return Array.from(messagesById.values()).sort(
+            (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+          );
+        });
       }
     } catch (error) {
       toast.error(error.message);
@@ -55,7 +75,13 @@ export const ChatProvider = ({ children }) => {
       );
 
       if (data.success) {
-        setMessages((prevMessages) => [...prevMessages, data.newMessage]);
+        setMessages((prevMessages) => {
+          const message = seenMessageIdsRef.current.has(data.newMessage._id)
+            ? { ...data.newMessage, seen: true }
+            : data.newMessage;
+
+          return [...prevMessages, message];
+        });
       } else {
         toast.error(data.message);
       }
@@ -164,6 +190,7 @@ export const ChatProvider = ({ children }) => {
     };
 
     const handleMessageSeen = ({ _id }) => {
+      seenMessageIdsRef.current.add(_id);
       setMessages((prevMessages) =>
         prevMessages.map((message) =>
           message._id === _id ? { ...message, seen: true } : message

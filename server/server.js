@@ -17,8 +17,17 @@ export const io = new Server(server, {
   cors: { origin: "*" },
 });
 
-// Store online users
-export const userSocketMap = {}; // { userId: socketId }
+// Store every active socket for a user so multiple tabs/devices stay online.
+export const userSocketMap = new Map(); // { userId: Set<socketId> }
+
+export const emitToUser = (userId, event, payload) => {
+  const socketIds = userSocketMap.get(String(userId));
+  if (!socketIds) return;
+
+  socketIds.forEach((socketId) => {
+    io.to(socketId).emit(event, payload);
+  });
+};
 
 io.use((socket, next) => {
   try {
@@ -40,29 +49,31 @@ io.on("connection", (socket) => {
   const userId = socket.userId;
   console.log("User Connected", userId);
 
-  userSocketMap[userId] = socket.id;
+  const socketIds = userSocketMap.get(userId) || new Set();
+  socketIds.add(socket.id);
+  userSocketMap.set(userId, socketIds);
 
   // Emit online users to all connected clients
-  io.emit("getOnlineUsers", Object.keys(userSocketMap));
+  io.emit("getOnlineUsers", Array.from(userSocketMap.keys()));
 
   socket.on("disconnect", () => {
     console.log("User Disconnected", userId);
-    if (userSocketMap[userId] === socket.id) {
-      delete userSocketMap[userId];
+    const activeSocketIds = userSocketMap.get(userId);
+    activeSocketIds?.delete(socket.id);
+
+    if (!activeSocketIds || activeSocketIds.size === 0) {
+      userSocketMap.delete(userId);
     }
-    io.emit("getOnlineUsers", Object.keys(userSocketMap));
+    io.emit("getOnlineUsers", Array.from(userSocketMap.keys()));
   });
 
   socket.on("typing", ({ receiverId, isTyping }) => {
     if (!receiverId) return;
 
-    const receiverSocketId = userSocketMap[String(receiverId)];
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("typing", {
-        senderId: userId,
-        isTyping: Boolean(isTyping),
-      });
-    }
+    emitToUser(receiverId, "typing", {
+      senderId: userId,
+      isTyping: Boolean(isTyping),
+    });
   });
 });
 

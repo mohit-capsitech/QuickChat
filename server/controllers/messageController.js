@@ -1,40 +1,31 @@
 import Message, { MESSAGE_EXPIRATION_MS } from "../models/Messages.js";
 import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
-import { io, userSocketMap } from "../server.js";
+import { emitToUser } from "../server.js";
 
 const notifyMessageSeen = (message) => {
-  const senderSocketId = userSocketMap[String(message.senderId)];
-
-  if (senderSocketId) {
-    io.to(senderSocketId).emit("messageSeen", {
-      _id: String(message._id),
-    });
-  }
+  emitToUser(message.senderId, "messageSeen", {
+    _id: String(message._id),
+  });
 };
 
 // Get all users except the logged in user
 export const getUsersForSidebar = async (req, res) => {
   try {
     const userId = req.user._id;
-    const filteredUsers = await User.find({ _id: { $ne: userId } }).select(
-      "-password"
+    const [filteredUsers, unseenCounts] = await Promise.all([
+      User.find({ _id: { $ne: userId } })
+        .select("-password")
+        .lean(),
+      Message.aggregate([
+        { $match: { receiverId: userId, seen: false } },
+        { $group: { _id: "$senderId", count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const unseenMessages = Object.fromEntries(
+      unseenCounts.map(({ _id, count }) => [String(_id), count]),
     );
-
-    // Count number of messages not seen
-    const unseenMessages = {};
-    const promises = filteredUsers.map(async (user) => {
-      const messages = await Message.find({
-        senderId: user._id,
-        receiverId: userId,
-        seen: false,
-      });
-      if (messages.length > 0) {
-        unseenMessages[user._id] = messages.length;
-      }
-    });
-
-    await Promise.all(promises);
 
     res.json({ success: true, users: filteredUsers, unseenMessages });
   } catch (error) {
@@ -54,18 +45,19 @@ export const getMessages = async (req, res) => {
         { senderId: myId, receiverId: selectedUserId },
         { senderId: selectedUserId, receiverId: myId },
       ],
-    });
+    })
+      .sort({ createdAt: 1 })
+      .lean();
 
     const unseenMessages = messages.filter(
-      (message) =>
-        String(message.receiverId) === String(myId) && !message.seen
+      (message) => String(message.receiverId) === String(myId) && !message.seen,
     );
 
     const deleteAt = new Date(Date.now() + MESSAGE_EXPIRATION_MS);
 
     await Message.updateMany(
       { senderId: selectedUserId, receiverId: myId, seen: false },
-      { $set: { seen: true, deleteAt } }
+      { $set: { seen: true, deleteAt } },
     );
 
     unseenMessages.forEach((message) => {
@@ -124,7 +116,7 @@ export const editMessage = async (req, res) => {
     const message = await Message.findOneAndUpdate(
       { _id: id, senderId: req.user._id },
       { $set: { text: text.trim() } },
-      { new: true }
+      { new: true },
     );
 
     if (!message) {
@@ -134,10 +126,7 @@ export const editMessage = async (req, res) => {
       });
     }
 
-    const receiverSocketId = userSocketMap[String(message.receiverId)];
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("messageUpdated", message);
-    }
+    emitToUser(message.receiverId, "messageUpdated", message);
 
     res.json({ success: true, message });
   } catch (error) {
@@ -162,14 +151,11 @@ export const deleteMessage = async (req, res) => {
       });
     }
 
-    const receiverSocketId = userSocketMap[String(message.receiverId)];
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("messageDeleted", {
-        _id: message._id,
-        senderId: message.senderId,
-        receiverId: message.receiverId,
-      });
-    }
+    emitToUser(message.receiverId, "messageDeleted", {
+      _id: message._id,
+      senderId: message.senderId,
+      receiverId: message.receiverId,
+    });
 
     res.json({ success: true, messageId: message._id });
   } catch (error) {
@@ -201,11 +187,7 @@ export const sendMessage = async (req, res) => {
     });
 
     // Emit the new message to the receiver's socket
-    const receiverSocketId = userSocketMap[receiverId];
-
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("newMessage", newMessage);
-    }
+    emitToUser(receiverId, "newMessage", newMessage);
 
     res.json({ success: true, newMessage });
   } catch (error) {

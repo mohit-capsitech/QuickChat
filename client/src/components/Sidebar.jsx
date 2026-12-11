@@ -22,13 +22,13 @@ const Sidebar = () => {
 
   const filteredUsers = input
     ? users.filter((user) =>
-        user.fullName.toLowerCase().includes(input.toLowerCase())
+        user.fullName.toLowerCase().includes(input.toLowerCase()),
       )
     : users;
 
   useEffect(() => {
     getUsers();
-  }, [onlineUsers]);
+  }, []);
 
   return (
     <div
@@ -86,7 +86,7 @@ const Sidebar = () => {
             <img
               src={user?.profilePic || assets.avatar_icon}
               alt="profile"
-              className="w-[35px] aspect-[1/1] rounded-full"
+              className="w-8.75 aspect-square rounded-full"
             />
             <div className="flex flex-col leading-5">
               <p>{user.fullName}</p>
