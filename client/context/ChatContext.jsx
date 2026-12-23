@@ -12,6 +12,7 @@ import toast from "react-hot-toast";
 export const ChatProvider = ({ children }) => {
   const [messages, setMessages] = useState([]);
   const [users, setUsers] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
   const [unseenMessages, setUnseenMessages] = useState({});
   const [typingUsers, setTypingUsers] = useState({});
@@ -90,13 +91,48 @@ export const ChatProvider = ({ children }) => {
     }
   }, [axios]);
 
+  const getGroups = useCallback(async () => {
+    try {
+      const { data } = await axios.get("/api/groups");
+
+      if (data.success) {
+        setGroups(data.groups);
+        data.groups.forEach((group) => {
+          socket?.emit("joinGroup", group._id);
+        });
+      }
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, [axios, socket]);
+
+  const createGroup = async ({ name, memberIds }) => {
+    try {
+      const { data } = await axios.post("/api/groups", { name, memberIds });
+
+      if (data.success) {
+        setGroups((previousGroups) => [data.group, ...previousGroups]);
+        socket?.emit("joinGroup", data.group._id);
+        return data.group;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+
+    return null;
+  };
+
   // Function to get messages for selected user
   const getMessages = useCallback(async (userId) => {
     const requestId = ++getMessagesRequestRef.current;
     setMessages([]);
 
     try {
-      const { data } = await axios.get(`/api/messages/${userId}`);
+      const { data } = selectedUser?.isGroup
+        ? await axios.get(`/api/groups/${userId}/messages`)
+        : await axios.get(`/api/messages/${userId}`);
 
       if (data.success && requestId === getMessagesRequestRef.current) {
         setMessages((previousMessages) => {
@@ -118,15 +154,20 @@ export const ChatProvider = ({ children }) => {
     } catch (error) {
       toast.error(error.message);
     }
-  }, [axios]);
+  }, [axios, selectedUser]);
 
   // Function to send message to selected user
   const sendMessage = async (messageData) => {
     try {
-      const { data } = await axios.post(
-        `/api/messages/send/${selectedUser._id}`,
-        messageData,
-      );
+      const { data } = selectedUser.isGroup
+        ? await axios.post(
+            `/api/groups/${selectedUser._id}/messages`,
+            messageData,
+          )
+        : await axios.post(
+            `/api/messages/send/${selectedUser._id}`,
+            messageData,
+          );
 
       if (data.success) {
         setMessages((prevMessages) => {
@@ -136,7 +177,9 @@ export const ChatProvider = ({ children }) => {
 
           return [...prevMessages, message];
         });
-        moveUserToTop(selectedUser._id, data.newMessage.createdAt);
+        if (!selectedUser.isGroup) {
+          moveUserToTop(selectedUser._id, data.newMessage.createdAt);
+        }
         return true;
       } else {
         toast.error(data.message);
@@ -191,9 +234,60 @@ export const ChatProvider = ({ children }) => {
     return false;
   };
 
+  const reactToMessage = async (messageId, emoji) => {
+    try {
+      const { data } = await axios.put(`/api/messages/react/${messageId}`, {
+        emoji,
+      });
+      if (data.success) {
+        setMessages((previousMessages) =>
+          previousMessages.map((message) =>
+            message._id === messageId ? data.message : message,
+          ),
+        );
+        return true;
+      }
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+    return false;
+  };
+
+  const forwardMessage = async (targetUserId, messageData) => {
+    try {
+      const { data } = await axios.post(
+        `/api/messages/send/${targetUserId}`,
+        messageData,
+      );
+      if (data.success) {
+        toast.success("Message forwarded");
+        return true;
+      }
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+    return false;
+  };
+
+  const toggleBlockedUser = async (userId) => {
+    try {
+      const { data } = await axios.put(`/api/auth/block/${userId}`);
+      if (data.success) {
+        toast.success(data.blocked ? "User blocked" : "User unblocked");
+        return data.blocked;
+      }
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.message);
+    }
+    return null;
+  };
+
   const emitTyping = useCallback(
     (isTyping) => {
-      if (!socket?.connected || !selectedUser) return;
+      if (!socket?.connected || !selectedUser || selectedUser.isGroup) return;
 
       socket.emit("typing", {
         receiverId: selectedUser._id,
@@ -211,6 +305,20 @@ export const ChatProvider = ({ children }) => {
 
       if (notificationPermission !== "granted" || isViewingChat) {
         return;
+      }
+
+      if (
+        localStorage.getItem("quickchat-notification-sound") !== "off"
+      ) {
+        const audioContext = new AudioContext();
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.frequency.value = 760;
+        gain.gain.value = 0.08;
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.08);
       }
 
       const sender = users.find(
@@ -288,13 +396,30 @@ export const ChatProvider = ({ children }) => {
       }
     };
 
-    const handleMessageSeen = ({ _id }) => {
+    const handleMessageSeen = ({ _id, seenAt }) => {
       seenMessageIdsRef.current.add(_id);
       setMessages((prevMessages) =>
         prevMessages.map((message) =>
-          message._id === _id ? { ...message, seen: true } : message,
+          message._id === _id
+            ? { ...message, seen: true, seenAt }
+            : message,
         ),
       );
+    };
+
+    const handleNewGroupMessage = (newMessage) => {
+      if (
+        selectedUser?.isGroup &&
+        String(selectedUser._id) === String(newMessage.groupId)
+      ) {
+        setMessages((previousMessages) =>
+          previousMessages.some(
+            (message) => message._id === newMessage._id,
+          )
+            ? previousMessages
+            : [...previousMessages, newMessage],
+        );
+      }
     };
 
     const handleTyping = ({ senderId, isTyping }) => {
@@ -312,6 +437,7 @@ export const ChatProvider = ({ children }) => {
     socket.on("messageUpdated", handleMessageUpdated);
     socket.on("messageDeleted", handleMessageDeleted);
     socket.on("messageSeen", handleMessageSeen);
+    socket.on("newGroupMessage", handleNewGroupMessage);
     socket.on("typing", handleTyping);
     socket.on("disconnect", handleDisconnect);
 
@@ -320,6 +446,7 @@ export const ChatProvider = ({ children }) => {
       socket.off("messageUpdated", handleMessageUpdated);
       socket.off("messageDeleted", handleMessageDeleted);
       socket.off("messageSeen", handleMessageSeen);
+      socket.off("newGroupMessage", handleNewGroupMessage);
       socket.off("typing", handleTyping);
       socket.off("disconnect", handleDisconnect);
     };
@@ -332,12 +459,18 @@ export const ChatProvider = ({ children }) => {
   const value = {
     messages,
     users,
+    groups,
     selectedUser,
     getUsers,
+    getGroups,
+    createGroup,
     getMessages,
     sendMessage,
     editMessage,
     deleteMessage,
+    reactToMessage,
+    forwardMessage,
+    toggleBlockedUser,
     emitTyping,
     typingUsers,
     setSelectedUser,

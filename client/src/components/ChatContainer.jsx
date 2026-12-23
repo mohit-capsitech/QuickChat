@@ -7,15 +7,70 @@ import toast from "react-hot-toast";
 import emojiData from "@emoji-mart/data";
 import Picker from "@emoji-mart/react";
 
+const EMOJI_GRAPHEME_PATTERN =
+  /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Presentation}\u20E3]/u;
+const graphemeSegmenter =
+  typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+const getGraphemeSegments = (text) =>
+  graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
+    : text.split("");
+
+const isEmojiGrapheme = (grapheme) =>
+  EMOJI_GRAPHEME_PATTERN.test(grapheme);
+
+const isEmojiOnlyMessage = (text) => {
+  if (typeof text !== "string" || !text.trim()) return false;
+
+  const segments = getGraphemeSegments(text);
+  return (
+    segments.length > 0 &&
+    segments.every(
+      (segment) => /^\s+$/.test(segment) || isEmojiGrapheme(segment),
+    )
+  );
+};
+
+const AnimatedEmojiText = ({ text }) =>
+  getGraphemeSegments(text).map((part, index) =>
+    isEmojiGrapheme(part) ? (
+      <span
+        key={`${part}-${index}`}
+        className="animated-emoji"
+        style={{ animationDelay: `${Math.min(index * 80, 320)}ms` }}
+      >
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+
+const formatLastSeen = (date) => {
+  if (!date) return "Offline";
+  const minutes = Math.floor((Date.now() - new Date(date).getTime()) / 60000);
+  if (minutes < 1) return "Last seen just now";
+  if (minutes < 60) return `Last seen ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Last seen ${hours}h ago`;
+  return `Last seen ${Math.floor(hours / 24)}d ago`;
+};
+
 const ChatContainer = () => {
   const {
     messages,
+    users,
     selectedUser,
     setSelectedUser,
     sendMessage,
     getMessages,
     editMessage,
     deleteMessage,
+    reactToMessage,
+    forwardMessage,
     emitTyping,
     typingUsers,
   } = useContext(ChatContext);
@@ -23,6 +78,7 @@ const ChatContainer = () => {
   const { authUser, onlineUsers } = useContext(AuthContext);
 
   const scrollEnd = useRef();
+  const chatAreaRef = useRef();
   const inputRef = useRef();
   const emojiPickerRef = useRef();
   const editTextareaRef = useRef();
@@ -32,10 +88,23 @@ const ChatContainer = () => {
 
   const [input, setInput] = useState("");
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
-  const [hoverMenuId, setHoverMenuId] = useState(null);
+  const [frozenMenuId, setFrozenMenuId] = useState(null);
   const [hoverMenuPlacement, setHoverMenuPlacement] = useState("above");
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editText, setEditText] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [pendingMedia, setPendingMedia] = useState(null);
+  const [mediaViewerUrl, setMediaViewerUrl] = useState(null);
+  const [forwardingMessage, setForwardingMessage] = useState(null);
+
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+
+    textarea.style.height = "0";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 96)}px`;
+  }, [input]);
 
   const resizeEditTextarea = () => {
     const textarea = editTextareaRef.current;
@@ -77,16 +146,29 @@ const ChatContainer = () => {
     if (isSendingRef.current || input.trim() === "") return;
 
     isSendingRef.current = true;
-    const text = input.trim();
+    const text = input;
     stopTyping();
     setInput("");
 
     try {
-      if (!(await sendMessage({ text }))) {
+      if (!(await sendMessage({ text, replyTo: replyTo?._id }))) {
         setInput(text);
+      } else {
+        setReplyTo(null);
       }
     } finally {
       isSendingRef.current = false;
+    }
+  };
+
+  const handleInputKeyDown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+
+    e.preventDefault();
+    if (input.trim()) {
+      handleSendMessage(e);
+    } else {
+      handleGifButtonClick();
     }
   };
 
@@ -118,28 +200,106 @@ const ChatContainer = () => {
     setEmojiPickerOpen((open) => !open);
   };
 
-  // Handle sending an image
-  const handleSendImage = async (e) => {
-    const file = e.target.files[0];
+  const sendImageFile = async (file) => {
     if (!file || !file.type.startsWith("image/")) {
       toast.error("select an image file");
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      await sendMessage({ image: reader.result });
-      e.target.value = "";
-    };
+    const image = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () =>
+        reject(reader.error || new Error("Could not read the image"));
+      reader.readAsDataURL(file);
+    });
 
-    reader.readAsDataURL(file);
+    setPendingMedia({ image, fileName: file.name });
+  };
+
+  const confirmPendingMedia = async () => {
+    if (!pendingMedia) return;
+    const sent = await sendMessage({
+      image: pendingMedia.image,
+      replyTo: replyTo?._id,
+    });
+    if (sent) {
+      setPendingMedia(null);
+      setReplyTo(null);
+    }
+  };
+
+  // Handle sending an image selected from the gallery
+  const handleSendImage = async (e) => {
+    try {
+      await sendImageFile(e.target.files[0]);
+    } catch (error) {
+      console.error("Failed to send image:", error);
+      toast.error("Could not send the image");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handlePaste = async (e) => {
+    const clipboardItems = Array.from(e.clipboardData?.items || []);
+    const clipboardFiles = Array.from(e.clipboardData?.files || []);
+    const imageItem = clipboardItems.find(
+      (item) => item.kind === "file" && item.type.startsWith("image/"),
+    );
+    const imageFile =
+      imageItem?.getAsFile() ||
+      clipboardFiles.find((file) => file.type.startsWith("image/"));
+
+    if (!imageFile) return;
+
+    e.preventDefault();
+    try {
+      await sendImageFile(imageFile);
+    } catch (error) {
+      console.error("Failed to paste image:", error);
+      toast.error("Could not send the pasted image");
+    }
+  };
+
+  const handleGifButtonClick = async () => {
+    if (typeof navigator.clipboard?.read !== "function") {
+      toast.error("Clipboard image reading is not supported by this browser");
+      return;
+    }
+
+    try {
+      const clipboardItems = await navigator.clipboard.read();
+      const clipboardItem = clipboardItems.find((item) =>
+        item.types.some((type) => type.startsWith("image/")),
+      );
+
+      if (!clipboardItem) {
+        toast.error("Copy a GIF to the clipboard first");
+        return;
+      }
+
+      const imageType =
+        clipboardItem.types.find((type) => type === "image/gif") ||
+        clipboardItem.types.find((type) => type.startsWith("image/"));
+      const blob = await clipboardItem.getType(imageType);
+      const extension = imageType === "image/gif" ? "gif" : "png";
+      const file = new File([blob], `clipboard-gif.${extension}`, {
+        type: imageType,
+      });
+
+      await sendImageFile(file);
+    } catch (error) {
+      console.error("Failed to read clipboard GIF:", error);
+      toast.error("Could not read the GIF from the clipboard");
+    }
   };
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    const text = editText.trim();
+    const text = editText;
 
-    if (!text) {
+    if (!text.trim()) {
       toast.error("Message cannot be empty");
       return;
     }
@@ -150,8 +310,53 @@ const ChatContainer = () => {
     }
   };
 
+  const handleEditKeyDown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+
+    e.preventDefault();
+    handleSaveEdit(e);
+  };
+
   const handleDeleteMessage = async (messageId) => {
+    setFrozenMenuId(null);
     await deleteMessage(messageId);
+  };
+
+  const handleCopyMessage = async (message) => {
+    try {
+      await navigator.clipboard.writeText(message.text || "");
+      toast.success("Message copied");
+    } catch {
+      toast.error("Could not copy the message");
+    }
+  };
+
+  const handleForward = async (targetUserId) => {
+    if (!forwardingMessage) return;
+    const sent = await forwardMessage(targetUserId, {
+      text: forwardingMessage.text,
+      image: forwardingMessage.image,
+    });
+    if (sent) setForwardingMessage(null);
+  };
+
+  const updateMenuPlacement = (messageElement) => {
+    const chatRect = chatAreaRef.current?.getBoundingClientRect();
+    const messageRect = messageElement?.getBoundingClientRect();
+    if (!chatRect || !messageRect) return;
+
+    const spaceAbove = messageRect.top - chatRect.top;
+    const spaceBelow = chatRect.bottom - messageRect.bottom;
+    setHoverMenuPlacement(
+      spaceAbove < 80 && spaceBelow > spaceAbove ? "below" : "above",
+    );
+  };
+
+  const handleMessageClick = (event, messageId) => {
+    updateMenuPlacement(event.currentTarget);
+    setFrozenMenuId((currentId) =>
+      currentId === messageId ? null : messageId,
+    );
   };
 
   useEffect(() => {
@@ -204,6 +409,22 @@ const ChatContainer = () => {
     };
   }, [emojiPickerOpen]);
 
+  useEffect(() => {
+    if (!frozenMenuId) return;
+
+    const handlePointerDown = (event) => {
+      const messageElement = event.target.closest("[data-message-id]");
+      if (messageElement?.dataset.messageId !== frozenMenuId) {
+        setFrozenMenuId(null);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [frozenMenuId]);
+
   return selectedUser ? (
     <div className="h-full overflow-scroll relative backdrop-blur-lg">
       {/* --------- header --------- */}
@@ -214,11 +435,25 @@ const ChatContainer = () => {
           className="w-8 rounded-full"
         />
         <p className="flex-1 text-lg text-white flex items-center gap-2">
-          {selectedUser.fullName}
-          {onlineUsers.includes(selectedUser._id) && (
+          {selectedUser.fullName || selectedUser.name}
+          {!selectedUser.isGroup && onlineUsers.includes(selectedUser._id) && (
             <span className="w-2 h-2 rounded-full bg-green-500"></span>
           )}
         </p>
+        <span className="text-xs text-gray-400">
+          {selectedUser.isGroup
+            ? "Group"
+            : onlineUsers.includes(selectedUser._id)
+            ? "Online"
+            : formatLastSeen(selectedUser.lastSeenAt)}
+        </span>
+        <input
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search messages"
+          aria-label="Search messages"
+          className="w-36 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400"
+        />
         <img
           onClick={() => setSelectedUser(null)}
           src={assets.arrow_icon}
@@ -232,10 +467,23 @@ const ChatContainer = () => {
         />
       </div>
       {/* --------- chat area --------- */}
-      <div className="flex flex-col h-[calc(100%-120px)] overflow-y-scroll p-3 pb-6">
-        {messages.map((msg, index) => {
-          const isOwnMessage = msg.senderId === authUser._id;
+      <div
+        ref={chatAreaRef}
+        className="flex flex-col h-[calc(100%-120px)] overflow-y-scroll p-3 pb-6"
+      >
+        {messages
+          .filter(
+            (message) =>
+              !searchQuery ||
+              message.text?.toLowerCase().includes(searchQuery.toLowerCase()),
+          )
+          .map((msg, index) => {
+          const isOwnMessage =
+            String(msg.senderId?._id || msg.senderId) ===
+            String(authUser._id);
           const isEditing = editingMessageId === msg._id;
+          const isEmojiOnly = isEmojiOnlyMessage(msg.text);
+          const visibleMenuId = frozenMenuId;
 
           return (
             <div
@@ -246,26 +494,21 @@ const ChatContainer = () => {
             >
               {msg.image ? (
                 <div
+                  data-message-id={msg._id}
                   className="relative mb-8"
-                  onMouseEnter={() => isOwnMessage && setHoverMenuId(msg._id)}
-                  onMouseMove={(event) => {
-                    if (!isOwnMessage) return;
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setHoverMenuPlacement(
-                      event.clientY < rect.top + rect.height / 2
-                        ? "above"
-                        : "below",
-                    );
-                  }}
-                  onMouseLeave={() => setHoverMenuId(null)}
+                  onClick={(event) =>
+                    handleMessageClick(event, msg._id)
+                  }
                 >
                   <img
                     src={msg.image}
                     alt="image"
+                    onClick={() => setMediaViewerUrl(msg.image)}
                     className="max-w-58 border border-gray-700 rounded-lg overflow-hidden"
                   />
-                  {isOwnMessage && hoverMenuId === msg._id && (
+                  {!selectedUser.isGroup && visibleMenuId === msg._id && (
                     <div
+                      onClick={(event) => event.stopPropagation()}
                       className={`absolute left-0 z-20 min-w-24 rounded-md border border-gray-600 bg-gray-900 py-1 shadow-lg ${
                         hoverMenuPlacement === "above"
                           ? "bottom-full mb-1"
@@ -274,11 +517,35 @@ const ChatContainer = () => {
                     >
                       <button
                         type="button"
-                        onClick={() => handleDeleteMessage(msg._id)}
-                        className="block w-full px-3 py-1.5 text-left text-sm text-red-300 hover:bg-white/10"
+                        onClick={() => {
+                          setReplyTo(msg);
+                          setFrozenMenuId(null);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
                       >
-                        Delete
+                        Reply
                       </button>
+                      <div className="flex gap-1 px-2 py-1">
+                        {["❤️", "😂", "🔥"].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => reactToMessage(msg._id, emoji)}
+                            className="rounded px-1 hover:bg-white/10"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                      {isOwnMessage && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMessage(msg._id)}
+                          className="block w-full px-3 py-1.5 text-left text-sm text-red-300 hover:bg-white/10"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -291,10 +558,11 @@ const ChatContainer = () => {
                     ref={editTextareaRef}
                     value={editText}
                     onChange={(e) => setEditText(e.target.value)}
+                    onKeyDown={handleEditKeyDown}
                     aria-label="Edit message"
                     rows={1}
                     wrap="soft"
-                    className="block max-w-50 resize-none overflow-hidden break-normal rounded-lg bg-violet-500/30 p-2 text-sm font-light text-white outline-none"
+                    className="block max-w-50 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-lg bg-violet-500/30 p-2 text-sm font-light text-white outline-none"
                     autoFocus
                   />
                   <button
@@ -320,54 +588,124 @@ const ChatContainer = () => {
                 </form>
               ) : (
                 <div
+                  data-message-id={msg._id}
                   className="relative mb-8"
-                  onMouseEnter={() => isOwnMessage && setHoverMenuId(msg._id)}
-                  onMouseMove={(event) => {
-                    if (!isOwnMessage) return;
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setHoverMenuPlacement(
-                      event.clientY < rect.top + rect.height / 2
-                        ? "above"
-                        : "below",
-                    );
-                  }}
-                  onMouseLeave={() => setHoverMenuId(null)}
+                  onClick={(event) =>
+                    handleMessageClick(event, msg._id)
+                  }
                 >
-                  <p
-                    className={`p-2 max-w-50 md:text-sm font-light rounded-lg break-normal bg-violet-500/30 text-white ${
-                      isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
-                    }`}
-                  >
-                    {msg.text}
-                  </p>
-                  {isOwnMessage && hoverMenuId === msg._id && (
+                  {isEmojiOnly ? (
+                    <div className="emoji-only-message">
+                      {msg.senderName && !isOwnMessage && (
+                        <p className="mb-1 text-xs font-medium text-violet-200">
+                          {msg.senderName}
+                        </p>
+                      )}
+                      <AnimatedEmojiText text={msg.text} />
+                    </div>
+                  ) : (
                     <div
+                      className={`p-2 max-w-50 md:text-sm font-light rounded-lg whitespace-pre-wrap break-words bg-violet-500/30 text-white ${
+                        isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
+                      }`}
+                    >
+                      {msg.replyTo && (
+                        <div className="mb-1 border-l-2 border-violet-300/70 pl-2 text-xs text-gray-300">
+                          {msg.replyTo.text || "Image"}
+                        </div>
+                      )}
+                      {msg.senderName && !isOwnMessage && (
+                        <p className="mb-1 text-xs font-medium text-violet-200">
+                          {msg.senderName}
+                        </p>
+                      )}
+                      <AnimatedEmojiText text={msg.text} />
+                      {msg.reactions?.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {msg.reactions.map((reaction, reactionIndex) => (
+                            <span
+                              key={`${reaction.userId}-${reaction.emoji}-${reactionIndex}`}
+                              className="rounded-full bg-black/20 px-1.5"
+                            >
+                              {reaction.emoji}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {!selectedUser.isGroup && visibleMenuId === msg._id && (
+                    <div
+                      onClick={(event) => event.stopPropagation()}
                       className={`absolute left-0 z-20 min-w-24 rounded-md border border-gray-600 bg-gray-900 py-1 shadow-lg ${
                         hoverMenuPlacement === "above"
                           ? "bottom-full mb-1"
                           : "top-full mt-1"
                       }`}
                     >
-                      {msg.text && (
+                      {isOwnMessage && msg.text && (
                         <button
                           type="button"
                           onClick={() => {
                             setEditingMessageId(msg._id);
                             setEditText(msg.text);
-                            setHoverMenuId(null);
+                            setFrozenMenuId(null);
                           }}
                           className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
                         >
                           Edit
                         </button>
                       )}
+                      {isOwnMessage && msg.text && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(msg)}
+                          className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
+                        >
+                          Copy
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleDeleteMessage(msg._id)}
-                        className="block w-full px-3 py-1.5 text-left text-sm text-red-300 hover:bg-white/10"
+                        onClick={() => {
+                          setReplyTo(msg);
+                          setFrozenMenuId(null);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
                       >
-                        Delete
+                        Reply
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForwardingMessage(msg);
+                          setFrozenMenuId(null);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-sm text-white hover:bg-white/10"
+                      >
+                        Forward
+                      </button>
+                      <div className="flex gap-1 px-2 py-1">
+                        {["❤️", "😂", "🔥"].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => reactToMessage(msg._id, emoji)}
+                            className="rounded px-1 hover:bg-white/10"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                      {isOwnMessage && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMessage(msg._id)}
+                          className="block w-full px-3 py-1.5 text-left text-sm text-red-300 hover:bg-white/10"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -391,6 +729,12 @@ const ChatContainer = () => {
                 </svg>
               )}
 
+              {isOwnMessage && msg.seenAt && (
+                <span className="mb-8 text-[10px] text-blue-400">
+                  Seen {formatMessageTime(msg.seenAt)}
+                </span>
+              )}
+
               <div className="text-center text-xs">
                 <p className="text-gray-500">
                   {formatMessageTime(msg.createdAt)}
@@ -398,20 +742,37 @@ const ChatContainer = () => {
               </div>
             </div>
           );
-        })}
+          })}
         {typingUsers[selectedUser._id] && (
           <p
             role="status"
             aria-live="polite"
             className="mb-8 text-xs text-gray-300"
           >
-            {selectedUser.fullName} is typing...
+            {selectedUser.fullName} is typing
+            <span className="typing-dots ml-1" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </p>
         )}
         <div ref={scrollEnd}></div>
       </div>
 
       {/* --------- bottom area --------- */}
+      {replyTo && (
+        <div className="absolute bottom-20 left-3 right-3 rounded-lg bg-gray-900/95 px-3 py-2 text-xs text-gray-300">
+          Replying to: {replyTo.text || "image"}
+          <button
+            type="button"
+            onClick={() => setReplyTo(null)}
+            className="ml-2 text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       <div className="absolute bottom-0 left-0 right-0 flex items-center gap-3 p-3">
         <div className="relative flex-1 flex items-center bg-gray-100/12 px-3 rounded-full">
           <div ref={emojiPickerRef}>
@@ -453,9 +814,66 @@ const ChatContainer = () => {
                 />
               </div>
             )}
+            {pendingMedia && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 p-6">
+                <div className="rounded-xl bg-gray-900 p-4">
+                  <img
+                    src={pendingMedia.image}
+                    alt="Preview"
+                    className="max-h-[70vh] max-w-[70vw] rounded-lg"
+                  />
+                  <div className="mt-3 flex justify-end gap-3">
+                    <button type="button" onClick={() => setPendingMedia(null)}>
+                      Cancel
+                    </button>
+                    <button type="button" onClick={confirmPendingMedia}>
+                      Send
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {mediaViewerUrl && (
+              <button
+                type="button"
+                onClick={() => setMediaViewerUrl(null)}
+                className="absolute inset-0 z-50 flex items-center justify-center bg-black/90"
+              >
+                <img
+                  src={mediaViewerUrl}
+                  alt="Media viewer"
+                  className="max-h-[90vh] max-w-[90vw]"
+                />
+              </button>
+            )}
+            {forwardingMessage && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80">
+                <div className="rounded-xl bg-gray-900 p-4">
+                  <p className="mb-3 text-white">Forward to</p>
+                  {users.map((user) => (
+                    <button
+                      key={user._id}
+                      type="button"
+                      onClick={() => handleForward(user._id)}
+                      className="block w-full p-2 text-left text-white hover:bg-white/10"
+                    >
+                      {user.fullName}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setForwardingMessage(null)}
+                    className="mt-3 text-gray-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          <input
+          <textarea
             ref={inputRef}
+            onPaste={handlePaste}
             onSelect={(e) => {
               inputSelectionRef.current = {
                 start: e.target.selectionStart,
@@ -471,18 +889,27 @@ const ChatContainer = () => {
               };
             }}
             value={input}
-            onKeyDown={(e) => (e.key === "Enter" ? handleSendMessage(e) : null)}
-            type="text"
+            onKeyDown={handleInputKeyDown}
+            rows={1}
             placeholder="Send a message"
-            className="flex-1 text-sm p-3 border-none rounded-lg outline-none text-white placeholder-gray-400"
+            className="flex-1 resize-none overflow-y-auto text-sm p-3 border-none rounded-lg outline-none text-white placeholder-gray-400"
           />
           <input
             onChange={handleSendImage}
             type="file"
             id="image"
-            accept="image/png, image/jpeg"
+            accept="image/*"
             hidden
           />
+          <button
+            type="button"
+            onClick={handleGifButtonClick}
+            aria-label="Send GIF from clipboard"
+            title="Send GIF from clipboard"
+            className="mr-2 rounded-md px-1.5 py-1 text-xs font-semibold text-gray-300 transition hover:bg-violet-400/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+          >
+            GIF
+          </button>
           <label htmlFor="image">
             <img
               src={assets.gallery_icon}

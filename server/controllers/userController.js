@@ -98,6 +98,35 @@ export const getOnlineUsers = async (req, res) => {
   }
 };
 
+export const toggleBlockedUser = async (req, res) => {
+  try {
+    const blockedUserId = req.params.id;
+    if (String(blockedUserId) === String(req.user._id)) {
+      return res.json({ success: false, message: "You cannot block yourself" });
+    }
+
+    const user = await User.findById(req.user._id);
+    const isBlocked = user.blockedUsers.some(
+      (id) => String(id) === String(blockedUserId),
+    );
+    user.blockedUsers = isBlocked
+      ? user.blockedUsers.filter(
+          (id) => String(id) !== String(blockedUserId),
+        )
+      : [...user.blockedUsers, blockedUserId];
+    await user.save();
+
+    res.json({
+      success: true,
+      blocked: !isBlocked,
+      blockedUsers: user.blockedUsers,
+    });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
 // Controller to update user profile details
 export const updateProfile = async (req, res) => {
   try {

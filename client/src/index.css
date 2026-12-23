@@ -6,6 +6,53 @@
   font-family: "Outfit", sans-serif;
 }
 
+:root {
+  --chat-accent: #8b5cf6;
+  --chat-panel: rgba(129, 133, 178, 0.1);
+}
+
+:root[data-theme="midnight"] {
+  --chat-accent: #3b82f6;
+  --chat-panel: rgba(15, 23, 42, 0.82);
+}
+
+:root[data-theme="midnight"] .bg-\[\#8185B2\]\/10 {
+  background: var(--chat-panel);
+}
+
+:root[data-theme="midnight"] .bg-\[\#282142\] {
+  background: #0f172a;
+}
+
+.typing-dots span {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin: 0 1px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: typing-dot 900ms infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 120ms;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 240ms;
+}
+
+@keyframes typing-dot {
+  0%, 60%, 100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
 ::-webkit-scrollbar {
   display: none;
 }
@@ -23,4 +70,46 @@
   --rgb-color: 245, 245, 245;
   --rgb-input: 40, 40, 40;
   --rgb-hover: 60, 60, 60;
+}
+
+.animated-emoji {
+  display: inline-block;
+  transform-origin: center;
+  animation: emoji-pop 900ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+
+.emoji-only-message {
+  max-width: 16rem;
+  line-height: 1.25;
+  color: white;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.emoji-only-message .animated-emoji {
+  font-size: 2.5em;
+}
+
+@keyframes emoji-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) translateY(0.15em);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.25) translateY(-0.08em);
+  }
+  75% {
+    transform: scale(0.92) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-emoji {
+    animation: none;
+  }
 }

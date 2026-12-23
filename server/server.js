@@ -8,6 +8,8 @@ import messageRouter from "./routes/messageRoutes.js";
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import Presence from "./models/Presence.js";
+import Group from "./models/Group.js";
+import groupRouter from "./routes/groupRoutes.js";
 
 // Create Express app and HTTP server
 const app = express();
@@ -28,6 +30,10 @@ export const emitToUser = (userId, event, payload) => {
   socketIds.forEach((socketId) => {
     io.to(socketId).emit(event, payload);
   });
+};
+
+export const emitToGroup = (groupId, event, payload) => {
+  io.to(String(groupId)).emit(event, payload);
 };
 
 const updatePresence = async (userId) => {
@@ -68,6 +74,16 @@ io.on("connection", (socket) => {
   // Emit online users to all connected clients
   io.emit("getOnlineUsers", Array.from(userSocketMap.keys()));
 
+  void Group.find({ members: userId })
+    .select("_id")
+    .lean()
+    .then((groups) => {
+      groups.forEach(({ _id }) => socket.join(String(_id)));
+    })
+    .catch((error) =>
+      console.error("Failed to join group rooms:", error),
+    );
+
   socket.on("disconnect", () => {
     console.log("User Disconnected", userId);
     const activeSocketIds = userSocketMap.get(userId);
@@ -93,6 +109,22 @@ io.on("connection", (socket) => {
       console.error("Failed to update presence:", error),
     );
   });
+
+  socket.on("joinGroup", async (groupId) => {
+    if (!groupId) return;
+
+    try {
+      const group = await Group.exists({
+        _id: groupId,
+        members: userId,
+      });
+      if (group) {
+        await socket.join(String(groupId));
+      }
+    } catch (error) {
+      console.error("Failed to join group room:", error);
+    }
+  });
 });
 
 // Middleware setup
@@ -107,6 +139,7 @@ app.use("/api/status", (req, res) => res.send("Server is live"));
 
 app.use("/api/auth", userRouter);
 app.use("/api/messages", messageRouter);
+app.use("/api/groups", groupRouter);
 
 // Connect to MongoDB
 await connectDB();

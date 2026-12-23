@@ -1,11 +1,13 @@
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import assets from "../assets/assets";
 import { ChatContext } from "../../context/ChatContext.js";
 import { AuthContext } from "../../context/AuthContext.js";
 
 const RightSidebar = () => {
-  const { selectedUser, messages } = useContext(ChatContext);
+  const { selectedUser, messages, toggleBlockedUser } =
+    useContext(ChatContext);
   const { logout, onlineUsers } = useContext(AuthContext);
+  const [blocked, setBlocked] = useState(false);
   const msgImages = useMemo(
     () => messages.filter((msg) => msg.image).map((msg) => msg.image),
     [messages],
@@ -25,10 +27,10 @@ const RightSidebar = () => {
             className="w-20 aspect-square rounded-full"
           />
           <h1 className="px-10 text-xl font-medium mx-auto flex items-center gap-2">
-            {onlineUsers.includes(selectedUser._id) && (
+            {!selectedUser.isGroup && onlineUsers.includes(selectedUser._id) && (
               <p className="w-2 h-2 rounded-full bg-green-500"></p>
             )}
-            {selectedUser.fullName}
+            {selectedUser.fullName || selectedUser.name}
           </h1>
           <p className="px-10 mx-auto">{selectedUser.bio}</p>
         </div>
@@ -50,6 +52,17 @@ const RightSidebar = () => {
           </div>
         </div>
 
+        {!selectedUser.isGroup && (
+          <button
+            onClick={async () => {
+              const isBlocked = await toggleBlockedUser(selectedUser._id);
+              if (isBlocked !== null) setBlocked(isBlocked);
+            }}
+            className="absolute bottom-18 left-1/2 transform -translate-x-1/2 border border-red-400/50 text-red-300 text-sm py-2 px-10 rounded-full cursor-pointer"
+          >
+            {blocked ? "Unblock User" : "Block User"}
+          </button>
+        )}
         <button
           onClick={logout}
           className="absolute bottom-5 left-1/2 transform -translate-x-1/2 bg-linear-to-r from-purple-400 to-violet-600 text-white border-none text-sm font-light py-2 px-20 rounded-full cursor-pointer"

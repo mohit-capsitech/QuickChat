@@ -7,6 +7,7 @@ import {
   sendMessage,
   editMessage,
   deleteMessage,
+  reactToMessage,
 } from "../controllers/messageController.js";
 
 const messageRouter = express.Router();
@@ -15,6 +16,7 @@ messageRouter.get("/users", protectRoute, getUsersForSidebar);
 messageRouter.get("/:id", protectRoute, getMessages);
 messageRouter.put("/mark/:id", protectRoute, markMessageAsSeen);
 messageRouter.put("/edit/:id", protectRoute, editMessage);
+messageRouter.put("/react/:id", protectRoute, reactToMessage);
 messageRouter.delete("/delete/:id", protectRoute, deleteMessage);
 messageRouter.post("/send/:id", protectRoute, sendMessage);
 

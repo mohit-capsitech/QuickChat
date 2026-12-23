@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import assets from "../assets/assets";
 import { useNavigate } from "react-router-dom";
 import { AuthContext } from "../../context/AuthContext.js";
@@ -8,6 +8,9 @@ const Sidebar = () => {
   const {
     getUsers,
     users,
+    getGroups,
+    groups,
+    createGroup,
     selectedUser,
     setSelectedUser,
     unseenMessages,
@@ -19,6 +22,17 @@ const Sidebar = () => {
   const { logout, onlineUsers } = useContext(AuthContext);
 
   const [input, setInput] = useState("");
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("quickchat-theme") || "default",
+  );
+  const [notificationSound, setNotificationSound] = useState(
+    () => localStorage.getItem("quickchat-notification-sound") !== "off",
+  );
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupMemberIds, setGroupMemberIds] = useState([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
 
   const navigate = useNavigate();
 
@@ -30,7 +44,55 @@ const Sidebar = () => {
 
   useEffect(() => {
     getUsers();
-  }, [getUsers]);
+    getGroups();
+  }, [getGroups, getUsers]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("quickchat-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "quickchat-notification-sound",
+      notificationSound ? "on" : "off",
+    );
+  }, [notificationSound]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handlePointerDown = (event) => {
+      if (!menuRef.current?.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const handleCreateGroup = async (event) => {
+    event.preventDefault();
+    const group = await createGroup({
+      name: groupName,
+      memberIds: groupMemberIds,
+    });
+
+    if (group) {
+      setSelectedUser(group);
+      setShowCreateGroup(false);
+      setGroupName("");
+      setGroupMemberIds([]);
+    }
+  };
 
   return (
     <div
@@ -41,19 +103,48 @@ const Sidebar = () => {
       <div className="pb-5">
         <div className="flex justify-between items-center">
           <img src={assets.logo} alt="logo" className="max-w-40" />
-          <div className="relative py-2 group">
-            <img
-              src={assets.menu_icon}
-              alt="menu"
-              className="max-h-5 cursor-pointer"
-            />
-            <div className="absolute top-full right-0 z-20 w-44 p-5 rounded-md bg-[#282142] border border-gray-600 text-gray-100 hidden group-hover:block">
+          <div ref={menuRef} className="relative py-2">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((open) => !open)}
+              aria-label="Open home menu"
+              aria-expanded={menuOpen}
+              className="rounded p-1"
+            >
+              <img
+                src={assets.menu_icon}
+                alt="menu"
+                className="max-h-5 cursor-pointer"
+              />
+            </button>
+            {menuOpen && (
+              <div className="absolute top-full right-0 z-20 w-44 p-5 rounded-md bg-[#282142] border border-gray-600 text-gray-100">
               <p
                 onClick={() => navigate("/profile")}
                 className="cursor-pointer text-sm"
               >
                 Edit Profile
               </p>
+              <hr className="my-2 border-t border-gray-500" />
+              <button
+                type="button"
+                onClick={() =>
+                  setTheme((current) =>
+                    current === "default" ? "midnight" : "default",
+                  )
+                }
+                className="cursor-pointer text-left text-sm"
+              >
+                Theme: {theme === "default" ? "Default" : "Midnight"}
+              </button>
+              <hr className="my-2 border-t border-gray-500" />
+              <button
+                type="button"
+                onClick={() => setNotificationSound((enabled) => !enabled)}
+                className="cursor-pointer text-left text-sm"
+              >
+                Notification sound: {notificationSound ? "On" : "Off"}
+              </button>
               <hr className="my-2 border-t border-gray-500" />
               <button
                 type="button"
@@ -77,7 +168,8 @@ const Sidebar = () => {
               <p onClick={() => logout()} className="cursor-pointer text-sm">
                 Logout
               </p>
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -91,6 +183,73 @@ const Sidebar = () => {
           />
         </div>
       </div>
+
+      <div className="mb-4">
+        <button
+          type="button"
+          onClick={() => setShowCreateGroup((show) => !show)}
+          className="w-full rounded-full bg-violet-500/30 px-4 py-2 text-sm"
+        >
+          {showCreateGroup ? "Cancel group" : "Create group"}
+        </button>
+        {showCreateGroup && (
+          <form
+            onSubmit={handleCreateGroup}
+            className="mt-3 rounded-lg bg-[#282142] p-3"
+          >
+            <input
+              value={groupName}
+              onChange={(event) => setGroupName(event.target.value)}
+              placeholder="Group name"
+              className="w-full rounded-md bg-white/10 px-3 py-2 text-sm outline-none"
+            />
+            <div className="my-3 max-h-28 overflow-y-auto">
+              {users.map((user) => (
+                <label
+                  key={user._id}
+                  className="flex items-center gap-2 py-1 text-xs"
+                >
+                  <input
+                    type="checkbox"
+                    checked={groupMemberIds.includes(user._id)}
+                    onChange={(event) =>
+                      setGroupMemberIds((ids) =>
+                        event.target.checked
+                          ? [...ids, user._id]
+                          : ids.filter((id) => id !== user._id),
+                      )
+                    }
+                  />
+                  {user.fullName}
+                </label>
+              ))}
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-md bg-violet-500 px-3 py-2 text-sm"
+            >
+              Create
+            </button>
+          </form>
+        )}
+      </div>
+
+      {groups.length > 0 && (
+        <div className="mb-4">
+          <p className="mb-2 text-xs text-gray-400">Groups</p>
+          {groups.map((group) => (
+            <div
+              key={group._id}
+              onClick={() => setSelectedUser(group)}
+              className={`cursor-pointer rounded p-2 pl-4 ${
+                selectedUser?._id === group._id ? "bg-[#282142]/50" : ""
+              }`}
+            >
+              {group.name}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-col">
         {filteredUsers.map((user) => (

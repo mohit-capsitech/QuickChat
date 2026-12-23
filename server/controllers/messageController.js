@@ -2,10 +2,12 @@ import Message, { MESSAGE_EXPIRATION_MS } from "../models/Messages.js";
 import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser } from "../server.js";
+import Presence from "../models/Presence.js";
 
 const notifyMessageSeen = (message) => {
   emitToUser(message.senderId, "messageSeen", {
     _id: String(message._id),
+    seenAt: message.seenAt,
   });
 };
 
@@ -13,7 +15,8 @@ const notifyMessageSeen = (message) => {
 export const getUsersForSidebar = async (req, res) => {
   try {
     const userId = req.user._id;
-    const [filteredUsers, unseenCounts, latestMessages] = await Promise.all([
+    const [filteredUsers, unseenCounts, latestMessages, presence] =
+      await Promise.all([
       User.find({ _id: { $ne: userId } })
         .select("-password")
         .lean(),
@@ -46,7 +49,15 @@ export const getUsersForSidebar = async (req, res) => {
           },
         },
       ]),
+      Presence.find({}).select("userId lastSeenAt").lean(),
     ]);
+
+    const lastSeenByUser = new Map(
+      presence.map(({ userId, lastSeenAt }) => [
+        String(userId),
+        lastSeenAt,
+      ]),
+    );
 
     const unseenMessages = Object.fromEntries(
       unseenCounts.map(({ _id, count }) => [String(_id), count]),
@@ -61,6 +72,7 @@ export const getUsersForSidebar = async (req, res) => {
       .map((user) => ({
         ...user,
         lastMessageAt: latestMessagesByUser.get(String(user._id)) || null,
+        lastSeenAt: lastSeenByUser.get(String(user._id)) || null,
       }))
       .sort(
         (a, b) =>
@@ -87,6 +99,7 @@ export const getMessages = async (req, res) => {
         { senderId: selectedUserId, receiverId: myId },
       ],
     })
+      .populate("replyTo", "text image senderId createdAt")
       .sort({ createdAt: 1 })
       .lean();
 
@@ -98,11 +111,12 @@ export const getMessages = async (req, res) => {
 
     await Message.updateMany(
       { senderId: selectedUserId, receiverId: myId, seen: false },
-      { $set: { seen: true, deleteAt } },
+      { $set: { seen: true, seenAt: new Date(), deleteAt } },
     );
 
     unseenMessages.forEach((message) => {
       message.seen = true;
+      message.seenAt = new Date();
       message.deleteAt = deleteAt;
       notifyMessageSeen(message);
     });
@@ -130,6 +144,7 @@ export const markMessageAsSeen = async (req, res) => {
 
     if (!message.seen) {
       message.seen = true;
+      message.seenAt = new Date();
       message.deleteAt = new Date(Date.now() + MESSAGE_EXPIRATION_MS);
       await message.save();
       notifyMessageSeen(message);
@@ -156,7 +171,7 @@ export const editMessage = async (req, res) => {
 
     const message = await Message.findOneAndUpdate(
       { _id: id, senderId: req.user._id },
-      { $set: { text: text.trim() } },
+      { $set: { text } },
       { new: true },
     );
 
@@ -208,14 +223,13 @@ export const deleteMessage = async (req, res) => {
 // Send message to selected user
 export const sendMessage = async (req, res) => {
   try {
-    const { text, image } = req.body;
+    const { text, image, replyTo } = req.body;
     const receiverId = req.params.id;
     const senderId = req.user._id;
-    const normalizedText =
-      typeof text === "string" ? text.trim() : "";
+    const normalizedText = typeof text === "string" ? text : "";
 
     if (
-      (!normalizedText && !image) ||
+      (!normalizedText.trim() && !image) ||
       (image && typeof image !== "string")
     ) {
       return res.json({
@@ -236,6 +250,41 @@ export const sendMessage = async (req, res) => {
       return res.json({ success: false, message: "Receiver not found" });
     }
 
+    const sender = await User.findById(senderId).select("blockedUsers").lean();
+    const receiverUser = await User.findById(receiverId)
+      .select("blockedUsers")
+      .lean();
+    if (
+      sender?.blockedUsers?.some(
+        (id) => String(id) === String(receiverId),
+      ) ||
+      receiverUser?.blockedUsers?.some(
+        (id) => String(id) === String(senderId),
+      )
+    ) {
+      return res.json({
+        success: false,
+        message: "You cannot send a message to this user",
+      });
+    }
+
+    let replyToMessage;
+    if (replyTo) {
+      replyToMessage = await Message.findOne({
+        _id: replyTo,
+        $or: [
+          { senderId, receiverId },
+          { senderId: receiverId, receiverId: senderId },
+        ],
+      }).lean();
+      if (!replyToMessage) {
+        return res.json({
+          success: false,
+          message: "Reply message not found",
+        });
+      }
+    }
+
     let imageUrl;
     if (image) {
       const uploadResponse = await cloudinary.uploader.upload(image, {
@@ -247,14 +296,58 @@ export const sendMessage = async (req, res) => {
     const newMessage = await Message.create({
       senderId,
       receiverId,
-      text: normalizedText || undefined,
+      text: normalizedText.trim() ? normalizedText : undefined,
       image: imageUrl,
+      replyTo: replyToMessage?._id,
     });
 
     // Emit the new message to the receiver's socket
     emitToUser(receiverId, "newMessage", newMessage);
 
     res.json({ success: true, newMessage });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const reactToMessage = async (req, res) => {
+  try {
+    const { emoji } = req.body;
+    if (typeof emoji !== "string" || !emoji.trim()) {
+      return res.json({ success: false, message: "Emoji is required" });
+    }
+
+    const message = await Message.findOne({
+      _id: req.params.id,
+      $or: [{ senderId: req.user._id }, { receiverId: req.user._id }],
+    });
+    if (!message) {
+      return res.json({ success: false, message: "Message not found" });
+    }
+
+    const userId = String(req.user._id);
+    const existingReaction = message.reactions.find(
+      (reaction) =>
+        String(reaction.userId) === userId && reaction.emoji === emoji,
+    );
+
+    if (existingReaction) {
+      message.reactions = message.reactions.filter(
+        (reaction) =>
+          !(
+            String(reaction.userId) === userId &&
+            reaction.emoji === emoji
+          ),
+      );
+    } else {
+      message.reactions.push({ userId: req.user._id, emoji });
+    }
+
+    await message.save();
+    emitToUser(message.receiverId, "messageUpdated", message);
+    emitToUser(message.senderId, "messageUpdated", message);
+    res.json({ success: true, message });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });
