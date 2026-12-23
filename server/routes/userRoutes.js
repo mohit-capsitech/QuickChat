@@ -1,4 +1,5 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import {
   checkAuth,
   getOnlineUsers,
@@ -11,8 +12,19 @@ import { protectRoute } from "../middleware/auth.js";
 
 const userRouter = express.Router();
 
-userRouter.post("/signup", signup);
-userRouter.post("/login", login);
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many login or signup attempts. Please try again later.",
+  },
+});
+
+userRouter.post("/signup", authLimiter, signup);
+userRouter.post("/login", authLimiter, login);
 userRouter.put("/update-profile", protectRoute, updateProfile);
 userRouter.get("/check", protectRoute, checkAuth);
 userRouter.get("/online-users", protectRoute, getOnlineUsers);

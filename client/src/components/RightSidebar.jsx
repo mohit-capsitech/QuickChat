@@ -2,12 +2,14 @@ import { useContext, useMemo, useState } from "react";
 import assets from "../assets/assets";
 import { ChatContext } from "../../context/ChatContext.js";
 import { AuthContext } from "../../context/AuthContext.js";
+import ProfilePictureViewer from "./ProfilePictureViewer";
 
 const RightSidebar = () => {
   const { selectedUser, messages, toggleBlockedUser } =
     useContext(ChatContext);
   const { logout, onlineUsers } = useContext(AuthContext);
   const [blocked, setBlocked] = useState(false);
+  const [profilePictureUrl, setProfilePictureUrl] = useState(null);
   const msgImages = useMemo(
     () => messages.filter((msg) => msg.image).map((msg) => msg.image),
     [messages],
@@ -21,11 +23,22 @@ const RightSidebar = () => {
         }`}
       >
         <div className="pt-16 flex flex-col items-center gap-2 text-xs font-light mx-auto">
-          <img
-            src={selectedUser?.profilePic || assets.avatar_icon}
-            alt="profile"
-            className="w-20 h-20 shrink-0 rounded-full object-cover"
-          />
+          <button
+            type="button"
+            onClick={() =>
+              setProfilePictureUrl(
+                selectedUser?.profilePic || assets.avatar_icon,
+              )
+            }
+            aria-label="View profile picture"
+            className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+          >
+            <img
+              src={selectedUser?.profilePic || assets.avatar_icon}
+              alt=""
+              className="w-20 h-20 rounded-full object-cover"
+            />
+          </button>
           <h1 className="px-10 text-xl font-medium mx-auto flex items-center gap-2">
             {!selectedUser.isGroup && onlineUsers.includes(selectedUser._id) && (
               <p className="w-2 h-2 rounded-full bg-green-500"></p>
@@ -69,6 +82,11 @@ const RightSidebar = () => {
         >
           Logout
         </button>
+        <ProfilePictureViewer
+          imageUrl={profilePictureUrl}
+          alt={selectedUser.fullName || selectedUser.name || "User"}
+          onClose={() => setProfilePictureUrl(null)}
+        />
       </div>
     )
   );

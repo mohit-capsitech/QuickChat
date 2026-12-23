@@ -3,6 +3,7 @@ import assets from "../assets/assets";
 import { useNavigate } from "react-router-dom";
 import { AuthContext } from "../../context/AuthContext.js";
 import { ChatContext } from "../../context/ChatContext.js";
+import ProfilePictureViewer from "./ProfilePictureViewer";
 
 const Sidebar = () => {
   const {
@@ -32,6 +33,7 @@ const Sidebar = () => {
   const [groupName, setGroupName] = useState("");
   const [groupMemberIds, setGroupMemberIds] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profilePictureUrl, setProfilePictureUrl] = useState(null);
   const menuRef = useRef(null);
 
   const navigate = useNavigate();
@@ -263,11 +265,21 @@ const Sidebar = () => {
               selectedUser?._id === user._id && "bg-[#282142]/50"
             }`}
           >
-            <img
-              src={user?.profilePic || assets.avatar_icon}
-              alt="profile"
-              className="w-9 h-9 shrink-0 rounded-full object-cover"
-            />
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                setProfilePictureUrl(user?.profilePic || assets.avatar_icon);
+              }}
+              aria-label={`View ${user.fullName}'s profile picture`}
+              className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            >
+              <img
+                src={user?.profilePic || assets.avatar_icon}
+                alt=""
+                className="w-9 h-9 rounded-full object-cover"
+              />
+            </button>
             <div className="flex flex-col leading-5">
               <p>{user.fullName}</p>
               {onlineUsers.includes(user._id) ? (
@@ -284,6 +296,11 @@ const Sidebar = () => {
           </div>
         ))}
       </div>
+      <ProfilePictureViewer
+        imageUrl={profilePictureUrl}
+        alt="User"
+        onClose={() => setProfilePictureUrl(null)}
+      />
     </div>
   );
 };

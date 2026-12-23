@@ -7,6 +7,7 @@ import toast from "react-hot-toast";
 import emojiData from "@emoji-mart/data";
 import Picker from "@emoji-mart/react";
 import { useNavigate } from "react-router-dom";
+import ProfilePictureViewer from "./ProfilePictureViewer";
 
 const EMOJI_GRAPHEME_PATTERN =
   /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Presentation}\u20E3]/u;
@@ -111,6 +112,7 @@ const ChatContainer = () => {
   const [notificationSound, setNotificationSound] = useState(
     () => localStorage.getItem("quickchat-notification-sound") !== "off",
   );
+  const [profilePictureUrl, setProfilePictureUrl] = useState(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -475,11 +477,22 @@ const ChatContainer = () => {
     <div className="h-full overflow-scroll relative backdrop-blur-lg">
       {/* --------- header --------- */}
       <div className="flex min-w-0 items-center gap-2 border-b border-stone-500 px-3 py-2 sm:gap-3 sm:px-4">
-        <img
-          src={selectedUser.profilePic || assets.avatar_icon}
-          alt="profile"
-          className="w-9 h-9 shrink-0 rounded-full object-cover"
-        />
+        <button
+          type="button"
+          onClick={() =>
+            setProfilePictureUrl(
+              selectedUser.profilePic || assets.avatar_icon,
+            )
+          }
+          aria-label="View profile picture"
+          className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+        >
+          <img
+            src={selectedUser.profilePic || assets.avatar_icon}
+            alt=""
+            className="w-9 h-9 rounded-full object-cover"
+          />
+        </button>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 truncate text-base text-white sm:text-lg">
             <span className="truncate">
@@ -497,6 +510,11 @@ const ChatContainer = () => {
               ? "Online"
               : formatLastSeen(selectedUser.lastSeenAt)}
           </span>
+          <ProfilePictureViewer
+            imageUrl={profilePictureUrl}
+            alt={selectedUser.fullName || selectedUser.name || "User"}
+            onClose={() => setProfilePictureUrl(null)}
+          />
         </div>
         <input
           value={searchQuery}

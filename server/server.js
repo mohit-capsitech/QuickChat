@@ -150,13 +150,6 @@ app.use(express.json({ limit: "4mb" }));
 app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors({ origin: corsOrigin, credentials: true }));
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 20,
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
-});
-
 const messageLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 120,
@@ -170,7 +163,7 @@ app.get("/", (req, res) => {
 });
 app.use("/api/status", (req, res) => res.send("Server is live"));
 
-app.use("/api/auth", authLimiter, userRouter);
+app.use("/api/auth", userRouter);
 app.use("/api/messages", messageLimiter, messageRouter);
 app.use("/api/groups", groupRouter);
 

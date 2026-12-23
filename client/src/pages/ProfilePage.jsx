@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import assets from "../assets/assets";
 import { AuthContext } from "../../context/AuthContext.js";
+import ProfilePictureViewer from "../components/ProfilePictureViewer";
 
 const ProfilePage = () => {
   const { authUser, updateProfile } = useContext(AuthContext);
@@ -10,6 +11,7 @@ const ProfilePage = () => {
   const navigate = useNavigate();
   const [name, setName] = useState(authUser.fullName);
   const [bio, setBio] = useState(authUser.bio);
+  const [profilePictureUrl, setProfilePictureUrl] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -97,12 +99,26 @@ const ProfilePage = () => {
             Save
           </button>
         </form>
-        <img
-          className="mx-10 h-44 w-44 max-w-[70vw] rounded-full object-cover max-sm:mt-10"
-          src={authUser?.profilePic || assets.logo_icon}
-          alt="logo"
-        />
+        <button
+          type="button"
+          onClick={() =>
+            setProfilePictureUrl(authUser?.profilePic || assets.logo_icon)
+          }
+          aria-label="View your profile picture"
+          className="mx-10 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 max-sm:mt-10"
+        >
+          <img
+            className="h-44 w-44 max-w-[70vw] rounded-full object-cover"
+            src={authUser?.profilePic || assets.logo_icon}
+            alt=""
+          />
+        </button>
       </div>
+      <ProfilePictureViewer
+        imageUrl={profilePictureUrl}
+        alt="Your"
+        onClose={() => setProfilePictureUrl(null)}
+      />
     </div>
   );
 };
