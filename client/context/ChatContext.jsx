@@ -412,6 +412,66 @@ export const ChatProvider = ({ children }) => {
     return false;
   };
 
+  const clearChat = async () => {
+    if (!selectedUser) return false;
+
+    try {
+      const endpoint = selectedUser.isGroup
+        ? `/api/groups/${selectedUser._id}/clear`
+        : `/api/messages/clear/${selectedUser._id}`;
+      const { data } = await axios.delete(endpoint);
+
+      if (data.success) {
+        setMessages([]);
+        toast.success("Chat cleared");
+        return true;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message);
+    }
+
+    return false;
+  };
+
+  const deleteChat = async () => {
+    if (!selectedUser) return false;
+
+    try {
+      const endpoint = selectedUser.isGroup
+        ? `/api/groups/${selectedUser._id}/leave`
+        : `/api/messages/conversation/${selectedUser._id}`;
+      const { data } = await axios.delete(endpoint);
+
+      if (data.success) {
+        const deletedId = selectedUser._id;
+        if (selectedUser.isGroup) {
+          setGroups((previousGroups) =>
+            previousGroups.filter((group) => group._id !== deletedId),
+          );
+          socket?.emit("leaveGroup", deletedId);
+        } else {
+          setUsers((previousUsers) =>
+            previousUsers.filter((user) => user._id !== deletedId),
+          );
+        }
+        setMessages([]);
+        setSelectedUser(null);
+        toast.success(
+          selectedUser.isGroup ? "Chat deleted" : "Conversation deleted",
+        );
+        return true;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message);
+    }
+
+    return false;
+  };
+
   const reactToMessage = async (messageId, emoji) => {
     try {
       const { data } = await axios.put(`/api/messages/react/${messageId}`, {
@@ -672,6 +732,8 @@ export const ChatProvider = ({ children }) => {
     sendMessage,
     editMessage,
     deleteMessage,
+    clearChat,
+    deleteChat,
     reactToMessage,
     retryMessage,
     forwardMessage,

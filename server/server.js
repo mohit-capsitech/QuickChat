@@ -172,6 +172,10 @@ io.on("connection", (socket) => {
       console.error("Failed to join group room:", error);
     }
   });
+
+  socket.on("leaveGroup", (groupId) => {
+    if (groupId) socket.leave(String(groupId));
+  });
 });
 
 // Middleware setup

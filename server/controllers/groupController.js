@@ -3,6 +3,7 @@ import GroupMessage from "../models/GroupMessage.js";
 import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToGroup } from "../server.js";
+import ConversationState from "../models/ConversationState.js";
 
 const withGroupFlag = (group) => ({
   ...group,
@@ -94,7 +95,17 @@ export const getGroupMessages = async (req, res) => {
       });
     }
 
-    const messages = await GroupMessage.find({ groupId: req.params.id })
+    const conversationState = await ConversationState.findOne({
+      userId: req.user._id,
+      conversationType: "group",
+      targetId: req.params.id,
+    }).lean();
+    const messageQuery = { groupId: req.params.id };
+    if (conversationState?.clearedAt) {
+      messageQuery.createdAt = { $gt: conversationState.clearedAt };
+    }
+
+    const messages = await GroupMessage.find(messageQuery)
       .populate("senderId", "fullName")
       .sort({ createdAt: 1 })
       .lean();
@@ -103,6 +114,58 @@ export const getGroupMessages = async (req, res) => {
       success: true,
       messages: messages.map(serializeMessage),
     });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const clearGroupConversation = async (req, res) => {
+  try {
+    const group = await Group.exists({
+      _id: req.params.id,
+      members: req.user._id,
+    });
+    if (!group) {
+      return res.json({ success: false, message: "Group not found" });
+    }
+
+    await ConversationState.findOneAndUpdate(
+      {
+        userId: req.user._id,
+        conversationType: "group",
+        targetId: req.params.id,
+      },
+      { $set: { clearedAt: new Date() } },
+      { upsert: true, new: true },
+    );
+
+    res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const leaveGroup = async (req, res) => {
+  try {
+    const group = await Group.findOneAndUpdate(
+      { _id: req.params.id, members: req.user._id },
+      { $pull: { members: req.user._id } },
+      { new: true },
+    );
+
+    if (!group) {
+      return res.json({ success: false, message: "Group not found" });
+    }
+
+    await ConversationState.deleteMany({
+      userId: req.user._id,
+      conversationType: "group",
+      targetId: req.params.id,
+    });
+
+    res.json({ success: true });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });

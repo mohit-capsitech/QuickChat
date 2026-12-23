@@ -6,7 +6,6 @@ import { AuthContext } from "../../context/AuthContext.js";
 import toast from "react-hot-toast";
 import emojiData from "@emoji-mart/data";
 import Picker from "@emoji-mart/react";
-import { useNavigate } from "react-router-dom";
 import ProfilePictureViewer from "./ProfilePictureViewer";
 
 const EMOJI_GRAPHEME_PATTERN =
@@ -34,6 +33,26 @@ const isEmojiOnlyMessage = (text) => {
       (segment) => /^\s+$/.test(segment) || isEmojiGrapheme(segment),
     )
   );
+};
+
+const handleGifButtonClick = () => {
+  setGifMenuOpen((open) => !open);
+};
+
+const handleChooseGif = () => {
+  setGifMenuOpen(false);
+  gifInputRef.current?.click();
+};
+
+const handleGifFile = async (event) => {
+  try {
+    await sendImageFile(event.target.files[0]);
+  } catch (error) {
+    console.error("Failed to choose GIF:", error);
+    toast.error("Could not open the GIF");
+  } finally {
+    event.target.value = "";
+  }
 };
 
 const AnimatedEmojiText = ({ text }) =>
@@ -73,21 +92,23 @@ const ChatContainer = () => {
     deleteMessage,
     reactToMessage,
     retryMessage,
+    clearChat,
+    deleteChat,
     forwardMessage,
     emitTyping,
     typingUsers,
     isOffline,
-    notificationPermission,
-    requestNotificationPermission,
+    toggleBlockedUser,
   } = useContext(ChatContext);
 
-  const { authUser, onlineUsers, logout } = useContext(AuthContext);
-  const navigate = useNavigate();
+  const { authUser, onlineUsers } = useContext(AuthContext);
 
   const scrollEnd = useRef();
   const chatAreaRef = useRef();
   const inputRef = useRef();
   const emojiPickerRef = useRef();
+  const gifMenuRef = useRef();
+  const gifInputRef = useRef();
   const mobileMenuRef = useRef();
   const editTextareaRef = useRef();
   const inputSelectionRef = useRef({ start: 0, end: 0 });
@@ -96,6 +117,7 @@ const ChatContainer = () => {
 
   const [input, setInput] = useState("");
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [gifMenuOpen, setGifMenuOpen] = useState(false);
   const [frozenMenuId, setFrozenMenuId] = useState(null);
   const [hoverMenuPlacement, setHoverMenuPlacement] = useState("above");
   const [editingMessageId, setEditingMessageId] = useState(null);
@@ -106,25 +128,23 @@ const ChatContainer = () => {
   const [mediaViewerUrl, setMediaViewerUrl] = useState(null);
   const [forwardingMessage, setForwardingMessage] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [theme, setTheme] = useState(
-    () => localStorage.getItem("quickchat-theme") || "default",
-  );
-  const [notificationSound, setNotificationSound] = useState(
-    () => localStorage.getItem("quickchat-notification-sound") !== "off",
-  );
   const [profilePictureUrl, setProfilePictureUrl] = useState(null);
+  const [blockedState, setBlockedState] = useState({
+    targetId: null,
+    blocked: false,
+  });
+  const [confirmAction, setConfirmAction] = useState(null);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem("quickchat-theme", theme);
-  }, [theme]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      "quickchat-notification-sound",
-      notificationSound ? "on" : "off",
-    );
-  }, [notificationSound]);
+  const blocked =
+    blockedState.targetId === selectedUser?._id
+      ? blockedState.blocked
+      : Boolean(
+          selectedUser &&
+            !selectedUser.isGroup &&
+            authUser?.blockedUsers?.some(
+              (id) => String(id) === String(selectedUser._id),
+            ),
+        );
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -310,7 +330,7 @@ const ChatContainer = () => {
     }
   };
 
-  const handleGifButtonClick = async () => {
+  const handlePasteGif = async () => {
     if (typeof navigator.clipboard?.read !== "function") {
       toast.error("Clipboard image reading is not supported by this browser");
       return;
@@ -341,6 +361,24 @@ const ChatContainer = () => {
       console.error("Failed to read clipboard GIF:", error);
       toast.error("Could not read the GIF from the clipboard");
     }
+  };
+
+  const handleBlockUser = async () => {
+    if (!selectedUser || selectedUser.isGroup) return;
+
+    const isBlocked = await toggleBlockedUser(selectedUser._id);
+    if (isBlocked !== null) {
+      setBlockedState({
+        targetId: selectedUser._id,
+        blocked: isBlocked,
+      });
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    const success =
+      confirmAction === "clear" ? await clearChat() : await deleteChat();
+    if (success) setConfirmAction(null);
   };
 
   const handleSaveEdit = async (e) => {
@@ -458,6 +496,26 @@ const ChatContainer = () => {
   }, [emojiPickerOpen]);
 
   useEffect(() => {
+    if (!gifMenuOpen) return;
+
+    const handlePointerDown = (event) => {
+      if (!gifMenuRef.current?.contains(event.target)) {
+        setGifMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setGifMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [gifMenuOpen]);
+
+  useEffect(() => {
     if (!frozenMenuId) return;
 
     const handlePointerDown = (event) => {
@@ -477,6 +535,14 @@ const ChatContainer = () => {
     <div className="h-full overflow-scroll relative backdrop-blur-lg">
       {/* --------- header --------- */}
       <div className="flex min-w-0 items-center gap-2 border-b border-stone-500 px-3 py-2 sm:gap-3 sm:px-4">
+        <button
+          type="button"
+          onClick={() => setSelectedUser(null)}
+          aria-label="Back to conversations"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 md:hidden"
+        >
+          <img src={assets.arrow_icon} alt="" className="w-5" />
+        </button>
         <button
           type="button"
           onClick={() =>
@@ -521,16 +587,8 @@ const ChatContainer = () => {
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search messages"
           aria-label="Search messages"
-          className="w-24 shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400 sm:w-36"
+          className="hidden w-36 shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400 md:block"
         />
-        <button
-          type="button"
-          onClick={() => setSelectedUser(null)}
-          aria-label="Back to conversations"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 md:hidden"
-        >
-          <img src={assets.arrow_icon} alt="" className="w-5" />
-        </button>
         <div ref={mobileMenuRef} className="relative md:hidden">
           <button
             type="button"
@@ -547,58 +605,34 @@ const ChatContainer = () => {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  navigate("/profile");
+                  setConfirmAction("clear");
                 }}
                 className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
               >
-                Edit profile
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTheme((current) =>
-                    current === "default" ? "midnight" : "default",
-                  )
-                }
-                className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
-              >
-                Theme: {theme === "default" ? "Default" : "Midnight"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setNotificationSound((enabled) => !enabled)}
-                className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
-              >
-                Notification sound: {notificationSound ? "On" : "Off"}
-              </button>
-              <button
-                type="button"
-                onClick={requestNotificationPermission}
-                disabled={
-                  notificationPermission === "granted" ||
-                  notificationPermission === "denied" ||
-                  notificationPermission === "unsupported"
-                }
-                className="w-full rounded px-2 py-2 text-left hover:bg-white/10 disabled:text-neutral-400"
-              >
-                {notificationPermission === "granted"
-                  ? "Notifications enabled"
-                  : notificationPermission === "denied"
-                    ? "Notifications blocked"
-                    : notificationPermission === "unsupported"
-                      ? "Notifications unsupported"
-                      : "Enable notifications"}
+                Clear chat
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  logout();
+                  setConfirmAction("delete");
                 }}
                 className="w-full rounded px-2 py-2 text-left text-red-300 hover:bg-white/10"
               >
-                Logout
+                Delete chat
               </button>
+              {!selectedUser.isGroup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleBlockUser();
+                  }}
+                  className="w-full rounded px-2 py-2 text-left text-red-300 hover:bg-white/10"
+                >
+                  {blocked ? "Unblock user" : "Block user"}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -608,6 +642,53 @@ const ChatContainer = () => {
           className="max-md:hidden max-w-5"
         />
       </div>
+      {confirmAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            confirmAction === "clear"
+              ? "Confirm clear chat"
+              : "Confirm delete chat"
+          }
+          className="fixed inset-0 z-110 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setConfirmAction(null)}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#282142] p-5 text-white shadow-xl"
+          >
+            <h2 className="text-lg font-medium">
+              {confirmAction === "clear"
+                ? "Clear this chat?"
+                : "Delete this chat?"}
+            </h2>
+            <p className="mt-2 text-sm text-gray-300">
+              {confirmAction === "clear"
+                ? "Your message history for this chat will be cleared."
+                : selectedUser.isGroup
+                  ? "You will leave this group and remove it from your chat list."
+                  : "This conversation will be removed from your chat list."}
+            </p>
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="rounded-full px-4 py-2 text-sm text-gray-300 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmAction}
+                className="rounded-full bg-red-500 px-4 py-2 text-sm text-white hover:bg-red-400"
+              >
+                {confirmAction === "clear" ? "Clear" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* --------- chat area --------- */}
       <div
         ref={chatAreaRef}
@@ -712,7 +793,7 @@ const ChatContainer = () => {
                     aria-label="Edit message"
                     rows={1}
                     wrap="soft"
-                    className="block max-w-50 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-lg bg-violet-500/30 p-2 text-sm font-light text-white outline-none"
+                    className="block max-w-50 resize-none overflow-hidden whitespace-pre-wrap wrap-break-words rounded-lg bg-violet-500/30 p-2 text-sm font-light text-white outline-none"
                     autoFocus
                   />
                   <button
@@ -755,13 +836,14 @@ const ChatContainer = () => {
                     </div>
                   ) : (
                     <div
-                      className={`p-2 max-w-50 md:text-sm font-light rounded-lg whitespace-pre-wrap break-words bg-violet-500/30 text-white ${
+                      className={`p-2 max-w-50 md:text-sm font-light rounded-lg whitespace-pre-wrap wrap-break-words bg-violet-500/30 text-white ${
                         isOwnMessage ? "rounded-br-none" : "rounded-bl-none"
                       }`}
                     >
                       {msg.replyTo && (
                         <div className="mb-1 border-l-2 border-violet-300/70 pl-2 text-xs text-gray-300">
-                          {msg.replyTo.text || "Image"}
+                          {msg.replyTo.text ||
+                            (msg.replyTo.image ? "Image" : "Message")}
                         </div>
                       )}
                       {msg.senderName && !isOwnMessage && (
@@ -993,7 +1075,7 @@ const ChatContainer = () => {
                 role="dialog"
                 aria-modal="true"
                 aria-label="Preview image"
-                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+                className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 p-4"
               >
                 <div className="rounded-xl bg-gray-900 p-4">
                   <img
@@ -1017,7 +1099,7 @@ const ChatContainer = () => {
                 type="button"
                 onClick={() => setMediaViewerUrl(null)}
                 aria-label="Close media viewer"
-                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
+                className="fixed inset-0 z-100 flex items-center justify-center bg-black/90 p-4"
               >
                 <img
                   src={mediaViewerUrl}
@@ -1031,7 +1113,7 @@ const ChatContainer = () => {
                 role="dialog"
                 aria-modal="true"
                 aria-label="Forward message"
-                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+                className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 p-4"
               >
                 <div className="rounded-xl bg-gray-900 p-4">
                   <p className="mb-3 text-white">Forward to</p>
@@ -1086,15 +1168,45 @@ const ChatContainer = () => {
             accept="image/*"
             hidden
           />
-          <button
-            type="button"
-            onClick={handleGifButtonClick}
-            aria-label="Send GIF from clipboard"
-            title="Send GIF from clipboard"
-            className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-gray-300 transition hover:bg-violet-400/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-          >
-            GIF
-          </button>
+          <div ref={gifMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={handleGifButtonClick}
+              aria-label="Open GIF options"
+              aria-expanded={gifMenuOpen}
+              className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-gray-300 transition hover:bg-violet-400/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            >
+              GIF
+            </button>
+            {gifMenuOpen && (
+              <div className="absolute bottom-full left-0 z-50 mb-2 w-40 rounded-lg border border-gray-600 bg-[#282142] p-2 text-sm text-white shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGifMenuOpen(false);
+                    handlePasteGif();
+                  }}
+                  className="w-full rounded px-3 py-2 text-left hover:bg-white/10"
+                >
+                  Paste from clipboard
+                </button>
+                <button
+                  type="button"
+                  onClick={handleChooseGif}
+                  className="w-full rounded px-3 py-2 text-left hover:bg-white/10"
+                >
+                  Choose GIF file
+                </button>
+              </div>
+            )}
+          </div>
+          <input
+            ref={gifInputRef}
+            onChange={handleGifFile}
+            type="file"
+            accept="image/gif"
+            hidden
+          />
           <label
             htmlFor="image"
             className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-violet-400/20"

@@ -10,6 +10,7 @@ const RightSidebar = () => {
   const { logout, onlineUsers } = useContext(AuthContext);
   const [blocked, setBlocked] = useState(false);
   const [profilePictureUrl, setProfilePictureUrl] = useState(null);
+  const [mediaViewerUrl, setMediaViewerUrl] = useState(null);
   const msgImages = useMemo(
     () => messages.filter((msg) => msg.image).map((msg) => msg.image),
     [messages],
@@ -52,16 +53,23 @@ const RightSidebar = () => {
 
         <div className="px-5 text-xs">
           <p>Media</p>
-          <div className="mt-2 max-h-50 overflow-y-scroll grid grid-cols-2 gap-4 opacity-80">
+          <div className="mt-2 h-64 overflow-y-auto grid grid-cols-2 gap-3">
             {msgImages.map((url, index) => (
               <div
                 key={index}
-                onClick={() => window.open(url)}
-                className="cursor-pointer rounded"
+                onClick={() => setMediaViewerUrl(url)}
+                className="cursor-pointer rounded-lg"
               >
-                <img src={url} alt="image" className="h-full rounded-md" />
+                <img
+                  src={url}
+                  alt="Shared media"
+                  className="h-28 w-full rounded-lg object-cover"
+                />
               </div>
             ))}
+            {msgImages.length === 0 && (
+              <p className="col-span-2 text-gray-400">No media shared yet</p>
+            )}
           </div>
         </div>
 
@@ -86,6 +94,13 @@ const RightSidebar = () => {
           imageUrl={profilePictureUrl}
           alt={selectedUser.fullName || selectedUser.name || "User"}
           onClose={() => setProfilePictureUrl(null)}
+        />
+        <ProfilePictureViewer
+          imageUrl={mediaViewerUrl}
+          alt="Shared media"
+          label="Shared media viewer"
+          closeLabel="Close media viewer"
+          onClose={() => setMediaViewerUrl(null)}
         />
       </div>
     )

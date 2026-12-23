@@ -9,6 +9,8 @@ import {
   deleteMessage,
   reactToMessage,
   markMessageAsDelivered,
+  clearConversation,
+  deleteConversation,
 } from "../controllers/messageController.js";
 
 const messageRouter = express.Router();
@@ -20,6 +22,8 @@ messageRouter.put("/delivered/:id", protectRoute, markMessageAsDelivered);
 messageRouter.put("/edit/:id", protectRoute, editMessage);
 messageRouter.put("/react/:id", protectRoute, reactToMessage);
 messageRouter.delete("/delete/:id", protectRoute, deleteMessage);
+messageRouter.delete("/clear/:id", protectRoute, clearConversation);
+messageRouter.delete("/conversation/:id", protectRoute, deleteConversation);
 messageRouter.post("/send/:id", protectRoute, sendMessage);
 
 export default messageRouter;

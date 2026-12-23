@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser } from "../server.js";
 import Presence from "../models/Presence.js";
+import ConversationState from "../models/ConversationState.js";
 
 const notifyMessageSeen = (message) => {
   emitToUser(message.senderId, "messageSeen", {
@@ -16,7 +17,7 @@ const notifyMessageSeen = (message) => {
 export const getUsersForSidebar = async (req, res) => {
   try {
     const userId = req.user._id;
-    const [filteredUsers, unseenCounts, latestMessages, presence] =
+    const [filteredUsers, unseenCounts, latestMessages, presence, deletedStates] =
       await Promise.all([
       User.find({ _id: { $ne: userId } })
         .select("-password")
@@ -51,6 +52,13 @@ export const getUsersForSidebar = async (req, res) => {
         },
       ]),
       Presence.find({}).select("userId lastSeenAt").lean(),
+      ConversationState.find({
+        userId,
+        conversationType: "direct",
+        deletedAt: { $ne: null },
+      })
+        .select("targetId")
+        .lean(),
     ]);
 
     const lastSeenByUser = new Map(
@@ -69,7 +77,11 @@ export const getUsersForSidebar = async (req, res) => {
         lastMessageAt,
       ]),
     );
+    const deletedUserIds = new Set(
+      deletedStates.map(({ targetId }) => String(targetId)),
+    );
     const users = filteredUsers
+      .filter((user) => !deletedUserIds.has(String(user._id)))
       .map((user) => ({
         ...user,
         lastMessageAt: latestMessagesByUser.get(String(user._id)) || null,
@@ -93,13 +105,24 @@ export const getMessages = async (req, res) => {
   try {
     const { id: selectedUserId } = req.params;
     const myId = req.user._id;
+    const conversationState = await ConversationState.findOne({
+      userId: myId,
+      conversationType: "direct",
+      targetId: selectedUserId,
+    }).lean();
+    const clearedAt = conversationState?.clearedAt;
 
-    const messages = await Message.find({
+    const messageQuery = {
       $or: [
         { senderId: myId, receiverId: selectedUserId },
         { senderId: selectedUserId, receiverId: myId },
       ],
-    })
+    };
+    if (clearedAt) {
+      messageQuery.createdAt = { $gt: clearedAt };
+    }
+
+    const messages = await Message.find(messageQuery)
       .populate("replyTo", "text image senderId createdAt")
       .sort({ createdAt: 1 })
       .lean();
@@ -259,6 +282,47 @@ export const deleteMessage = async (req, res) => {
   }
 };
 
+export const clearConversation = async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    await ConversationState.findOneAndUpdate(
+      {
+        userId: req.user._id,
+        conversationType: "direct",
+        targetId,
+      },
+      { $set: { clearedAt: new Date() } },
+      { upsert: true, new: true },
+    );
+
+    res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const deleteConversation = async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    const clearedAt = new Date();
+    await ConversationState.findOneAndUpdate(
+      {
+        userId: req.user._id,
+        conversationType: "direct",
+        targetId,
+      },
+      { $set: { clearedAt, deletedAt: clearedAt } },
+      { upsert: true, new: true },
+    );
+
+    res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
 // Send message to selected user
 export const sendMessage = async (req, res) => {
   try {
@@ -340,11 +404,43 @@ export const sendMessage = async (req, res) => {
       image: imageUrl,
       replyTo: replyToMessage?._id,
     });
+    const populatedMessage = await Message.findById(newMessage._id)
+      .populate("replyTo", "text image senderId createdAt")
+      .lean();
+
+    await ConversationState.bulkWrite([
+      {
+        updateOne: {
+          filter: {
+            userId: senderId,
+            conversationType: "direct",
+            targetId: receiverId,
+          },
+          update: {
+            $set: { deletedAt: null, clearedAt: null },
+          },
+          upsert: true,
+        },
+      },
+      {
+        updateOne: {
+          filter: {
+            userId: receiverId,
+            conversationType: "direct",
+            targetId: senderId,
+          },
+          update: {
+            $set: { deletedAt: null, clearedAt: null },
+          },
+          upsert: true,
+        },
+      },
+    ]);
 
     // Emit the new message to the receiver's socket
-    emitToUser(receiverId, "newMessage", newMessage);
+    emitToUser(receiverId, "newMessage", populatedMessage);
 
-    res.json({ success: true, newMessage });
+    res.json({ success: true, newMessage: populatedMessage });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });

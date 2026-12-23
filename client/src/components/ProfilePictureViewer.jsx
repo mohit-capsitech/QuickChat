@@ -1,6 +1,12 @@
 import { useEffect, useRef } from "react";
 
-const ProfilePictureViewer = ({ imageUrl, alt, onClose }) => {
+const ProfilePictureViewer = ({
+  imageUrl,
+  alt,
+  onClose,
+  label,
+  closeLabel = "Close image",
+}) => {
   const closeButtonRef = useRef(null);
 
   useEffect(() => {
@@ -22,15 +28,15 @@ const ProfilePictureViewer = ({ imageUrl, alt, onClose }) => {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`${alt} profile picture`}
+      aria-label={label || `${alt} profile picture`}
       onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-5"
+      className="fixed inset-0 z-100 flex items-center justify-center bg-black/90 p-5"
     >
       <button
         ref={closeButtonRef}
         type="button"
         onClick={onClose}
-        aria-label="Close profile picture"
+        aria-label={closeLabel}
         className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-2xl text-white hover:bg-black/80"
       >
         ×
