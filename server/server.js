@@ -19,7 +19,10 @@ const server = http.createServer(app);
 app.set("trust proxy", 1);
 
 const allowedOrigins = new Set(
-  (process.env.CORS_ORIGIN || "http://localhost:5173")
+  (
+    process.env.CORS_ORIGIN ||
+    "http://localhost:5173,https://quicklychatt.vercel.app"
+  )
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean),
@@ -32,6 +35,32 @@ const corsOrigin = (origin, callback) => {
     callback(new Error("Origin is not allowed by CORS"));
   }
 };
+
+app.use((req, res, next) => {
+  if (req.method === "OPTIONS") {
+    const origin = req.headers.origin;
+    if (!origin || !allowedOrigins.has(origin)) {
+      return res.sendStatus(403);
+    }
+
+    res.header(
+      "Access-Control-Allow-Origin",
+      origin,
+    );
+    res.header("Access-Control-Allow-Credentials", "true");
+    res.header(
+      "Access-Control-Allow-Headers",
+      req.headers["access-control-request-headers"] ||
+        "Authorization, Content-Type",
+    );
+    res.header(
+      "Access-Control-Allow-Methods",
+      "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
+    );
+    return res.sendStatus(204);
+  }
+  next();
+});
 
 // Initialize socket.io server
 export const io = new Server(server, {
