@@ -8,6 +8,11 @@ import {
 import { AuthContext } from "./AuthContext.js";
 import { ChatContext } from "./ChatContext.js";
 import toast from "react-hot-toast";
+import {
+  OFFLINE_QUEUE_KEY,
+  isNetworkError,
+  readOfflineQueue,
+} from "./offlineUtils.js";
 
 export const ChatProvider = ({ children }) => {
   const [messages, setMessages] = useState([]);
@@ -21,10 +26,24 @@ export const ChatProvider = ({ children }) => {
       ? "unsupported"
       : Notification.permission,
   );
+  const [offlineQueue, setOfflineQueue] = useState(readOfflineQueue);
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const getMessagesRequestRef = useRef(0);
   const seenMessageIdsRef = useRef(new Set());
+  const offlineQueueRef = useRef(offlineQueue);
+  const isFlushingQueueRef = useRef(false);
 
-  const { socket, axios } = useContext(AuthContext);
+  const { socket, axios, authUser } = useContext(AuthContext);
+
+  const updateOfflineQueue = useCallback((queue) => {
+    offlineQueueRef.current = queue;
+    setOfflineQueue(queue);
+    try {
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    } catch (error) {
+      console.error("Failed to persist offline message queue:", error);
+    }
+  }, []);
 
   const moveUserToTop = useCallback((userId, messageTimestamp) => {
     setUsers((previousUsers) => {
@@ -158,38 +177,197 @@ export const ChatProvider = ({ children }) => {
 
   // Function to send message to selected user
   const sendMessage = async (messageData) => {
+    const clientId =
+      typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pending-${Date.now()}-${Math.random()}`;
+    const optimisticMessage = {
+      _id: clientId,
+      senderId: authUser._id,
+      receiverId: selectedUser._id,
+      text: messageData.text,
+      image: messageData.image,
+      replyTo: messageData.replyTo,
+      createdAt: new Date().toISOString(),
+      deliveryStatus: "sent",
+      pending: true,
+    };
+
+    setMessages((previousMessages) => [
+      ...previousMessages,
+      optimisticMessage,
+    ]);
+
+    const endpoint = selectedUser.isGroup
+      ? `/api/groups/${selectedUser._id}/messages`
+      : `/api/messages/send/${selectedUser._id}`;
+
     try {
-      const { data } = selectedUser.isGroup
-        ? await axios.post(
-            `/api/groups/${selectedUser._id}/messages`,
-            messageData,
-          )
-        : await axios.post(
-            `/api/messages/send/${selectedUser._id}`,
-            messageData,
-          );
+      const { data } = await axios.post(endpoint, messageData);
 
       if (data.success) {
-        setMessages((prevMessages) => {
-          const message = seenMessageIdsRef.current.has(data.newMessage._id)
-            ? { ...data.newMessage, seen: true }
-            : data.newMessage;
-
-          return [...prevMessages, message];
-        });
+        setMessages((previousMessages) =>
+          previousMessages.map((message) =>
+            message._id === clientId
+              ? seenMessageIdsRef.current.has(data.newMessage._id)
+                ? { ...data.newMessage, seen: true }
+                : data.newMessage
+              : message,
+          ),
+        );
         if (!selectedUser.isGroup) {
           moveUserToTop(selectedUser._id, data.newMessage.createdAt);
         }
         return true;
-      } else {
-        toast.error(data.message);
       }
+
+      toast.error(data.message);
     } catch (error) {
+      if (isNetworkError(error)) {
+        const queueEntry = {
+          clientId,
+          targetId: selectedUser._id,
+          isGroup: Boolean(selectedUser.isGroup),
+          messageData,
+          createdAt: optimisticMessage.createdAt,
+        };
+        updateOfflineQueue([...offlineQueueRef.current, queueEntry]);
+        setMessages((previousMessages) =>
+          previousMessages.map((message) =>
+            message._id === clientId
+              ? { ...message, deliveryStatus: "queued" }
+              : message,
+          ),
+        );
+        return true;
+      }
+
+      setMessages((previousMessages) =>
+        previousMessages.map((message) =>
+          message._id === clientId
+            ? { ...message, deliveryStatus: "failed" }
+            : message,
+        ),
+      );
       toast.error(error.message);
     }
 
     return false;
   };
+
+  const retryMessage = async (messageId) => {
+    const message = messages.find(({ _id }) => _id === messageId);
+    if (!message || !selectedUser) return false;
+
+    setMessages((previousMessages) =>
+      previousMessages.map((item) =>
+        item._id === messageId
+          ? { ...item, deliveryStatus: "sent" }
+          : item,
+      ),
+    );
+
+    const endpoint = selectedUser.isGroup
+      ? `/api/groups/${selectedUser._id}/messages`
+      : `/api/messages/send/${selectedUser._id}`;
+
+    try {
+      const { data } = await axios.post(endpoint, {
+        text: message.text,
+        image: message.image,
+        replyTo: message.replyTo,
+      });
+
+      if (data.success) {
+        setMessages((previousMessages) =>
+          previousMessages.map((item) =>
+            item._id === messageId ? data.newMessage : item,
+          ),
+        );
+        return true;
+      }
+    } catch (error) {
+      console.error("Failed to retry message:", error);
+    }
+
+    setMessages((previousMessages) =>
+      previousMessages.map((item) =>
+        item._id === messageId
+          ? { ...item, deliveryStatus: "failed" }
+          : item,
+      ),
+    );
+    toast.error("Could not send the message");
+    return false;
+  };
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (
+      isFlushingQueueRef.current ||
+      offlineQueueRef.current.length === 0
+    ) {
+      return;
+    }
+
+    isFlushingQueueRef.current = true;
+    const queue = [...offlineQueueRef.current];
+
+    for (const entry of queue) {
+      const endpoint = entry.isGroup
+        ? `/api/groups/${entry.targetId}/messages`
+        : `/api/messages/send/${entry.targetId}`;
+
+      try {
+        const { data } = await axios.post(endpoint, entry.messageData);
+        if (!data.success) throw new Error(data.message);
+
+        updateOfflineQueue(
+          offlineQueueRef.current.filter(
+            ({ clientId }) => clientId !== entry.clientId,
+          ),
+        );
+        setMessages((previousMessages) =>
+          previousMessages.map((message) =>
+            message._id === entry.clientId ? data.newMessage : message,
+          ),
+        );
+      } catch (error) {
+        if (isNetworkError(error)) break;
+
+        updateOfflineQueue(
+          offlineQueueRef.current.filter(
+            ({ clientId }) => clientId !== entry.clientId,
+          ),
+        );
+        setMessages((previousMessages) =>
+          previousMessages.map((message) =>
+            message._id === entry.clientId
+              ? { ...message, deliveryStatus: "failed" }
+              : message,
+          ),
+        );
+      }
+    }
+
+    isFlushingQueueRef.current = false;
+  }, [axios, updateOfflineQueue]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOffline(false);
+      void flushOfflineQueue();
+    };
+    const handleOffline = () => setIsOffline(true);
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    if (navigator.onLine) void flushOfflineQueue();
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [flushOfflineQueue]);
 
   const editMessage = async (messageId, text) => {
     try {
@@ -363,6 +541,11 @@ export const ChatProvider = ({ children }) => {
 
       showDesktopNotification(newMessage);
       moveUserToTop(newMessage.senderId, newMessage.createdAt);
+      void axios
+        .put(`/api/messages/delivered/${newMessage._id}`)
+        .catch((error) =>
+          console.error("Failed to mark message as delivered:", error),
+        );
 
       if (selectedUser && newMessage.senderId === selectedUser._id) {
         const seenMessage = { ...newMessage, seen: true };
@@ -401,7 +584,26 @@ export const ChatProvider = ({ children }) => {
       setMessages((prevMessages) =>
         prevMessages.map((message) =>
           message._id === _id
-            ? { ...message, seen: true, seenAt }
+            ? {
+                ...message,
+                seen: true,
+                seenAt,
+                deliveryStatus: "read",
+              }
+            : message,
+        ),
+      );
+    };
+
+    const handleMessageDelivered = ({ _id, deliveredAt }) => {
+      setMessages((previousMessages) =>
+        previousMessages.map((message) =>
+          message._id === _id
+            ? {
+                ...message,
+                deliveredAt,
+                deliveryStatus: "delivered",
+              }
             : message,
         ),
       );
@@ -437,6 +639,7 @@ export const ChatProvider = ({ children }) => {
     socket.on("messageUpdated", handleMessageUpdated);
     socket.on("messageDeleted", handleMessageDeleted);
     socket.on("messageSeen", handleMessageSeen);
+    socket.on("messageDelivered", handleMessageDelivered);
     socket.on("newGroupMessage", handleNewGroupMessage);
     socket.on("typing", handleTyping);
     socket.on("disconnect", handleDisconnect);
@@ -446,6 +649,7 @@ export const ChatProvider = ({ children }) => {
       socket.off("messageUpdated", handleMessageUpdated);
       socket.off("messageDeleted", handleMessageDeleted);
       socket.off("messageSeen", handleMessageSeen);
+      socket.off("messageDelivered", handleMessageDelivered);
       socket.off("newGroupMessage", handleNewGroupMessage);
       socket.off("typing", handleTyping);
       socket.off("disconnect", handleDisconnect);
@@ -469,6 +673,7 @@ export const ChatProvider = ({ children }) => {
     editMessage,
     deleteMessage,
     reactToMessage,
+    retryMessage,
     forwardMessage,
     toggleBlockedUser,
     emitTyping,
@@ -478,6 +683,8 @@ export const ChatProvider = ({ children }) => {
     requestNotificationPermission,
     unseenMessages,
     setUnseenMessages,
+    isOffline,
+    offlineQueue,
   };
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

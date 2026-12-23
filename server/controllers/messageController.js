@@ -8,6 +8,7 @@ const notifyMessageSeen = (message) => {
   emitToUser(message.senderId, "messageSeen", {
     _id: String(message._id),
     seenAt: message.seenAt,
+    deliveryStatus: "read",
   });
 };
 
@@ -111,12 +112,20 @@ export const getMessages = async (req, res) => {
 
     await Message.updateMany(
       { senderId: selectedUserId, receiverId: myId, seen: false },
-      { $set: { seen: true, seenAt: new Date(), deleteAt } },
+      {
+        $set: {
+          seen: true,
+          seenAt: new Date(),
+          deliveryStatus: "read",
+          deleteAt,
+        },
+      },
     );
 
     unseenMessages.forEach((message) => {
       message.seen = true;
       message.seenAt = new Date();
+      message.deliveryStatus = "read";
       message.deleteAt = deleteAt;
       notifyMessageSeen(message);
     });
@@ -145,9 +154,39 @@ export const markMessageAsSeen = async (req, res) => {
     if (!message.seen) {
       message.seen = true;
       message.seenAt = new Date();
+      message.deliveryStatus = "read";
       message.deleteAt = new Date(Date.now() + MESSAGE_EXPIRATION_MS);
       await message.save();
       notifyMessageSeen(message);
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const markMessageAsDelivered = async (req, res) => {
+  try {
+    const message = await Message.findOne({
+      _id: req.params.id,
+      receiverId: req.user._id,
+    });
+
+    if (!message) {
+      return res.json({ success: false, message: "Message not found" });
+    }
+
+    if (message.deliveryStatus === "sent") {
+      message.deliveryStatus = "delivered";
+      message.deliveredAt = new Date();
+      await message.save();
+      emitToUser(message.senderId, "messageDelivered", {
+        _id: String(message._id),
+        deliveredAt: message.deliveredAt,
+        deliveryStatus: "delivered",
+      });
     }
 
     res.json({ success: true });
@@ -230,6 +269,7 @@ export const sendMessage = async (req, res) => {
 
     if (
       (!normalizedText.trim() && !image) ||
+      normalizedText.length > 5000 ||
       (image && typeof image !== "string")
     ) {
       return res.json({

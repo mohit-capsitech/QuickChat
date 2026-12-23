@@ -1,6 +1,8 @@
 import express from "express";
 import "dotenv/config";
 import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import http from "http";
 import { connectDB } from "./lib/db.js";
 import userRouter from "./routes/userRoutes.js";
@@ -14,10 +16,26 @@ import groupRouter from "./routes/groupRoutes.js";
 // Create Express app and HTTP server
 const app = express();
 const server = http.createServer(app);
+app.set("trust proxy", 1);
+
+const allowedOrigins = new Set(
+  (process.env.CORS_ORIGIN || "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
+
+const corsOrigin = (origin, callback) => {
+  if (!origin || allowedOrigins.has(origin)) {
+    callback(null, true);
+  } else {
+    callback(new Error("Origin is not allowed by CORS"));
+  }
+};
 
 // Initialize socket.io server
 export const io = new Server(server, {
-  cors: { origin: "*" },
+  cors: { origin: corsOrigin, credentials: true },
 });
 
 // Store every active socket for a user so multiple tabs/devices stay online.
@@ -129,7 +147,22 @@ io.on("connection", (socket) => {
 
 // Middleware setup
 app.use(express.json({ limit: "4mb" }));
-app.use(cors());
+app.use(helmet({ crossOriginResourcePolicy: false }));
+app.use(cors({ origin: corsOrigin, credentials: true }));
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+});
+
+const messageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+});
 
 // Routes setup
 app.get("/", (req, res) => {
@@ -137,8 +170,8 @@ app.get("/", (req, res) => {
 });
 app.use("/api/status", (req, res) => res.send("Server is live"));
 
-app.use("/api/auth", userRouter);
-app.use("/api/messages", messageRouter);
+app.use("/api/auth", authLimiter, userRouter);
+app.use("/api/messages", messageLimiter, messageRouter);
 app.use("/api/groups", groupRouter);
 
 // Connect to MongoDB

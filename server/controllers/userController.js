@@ -11,11 +11,38 @@ export const signup = async (req, res) => {
   const { fullName, email, password, bio } = req.body;
 
   try {
-    if (!fullName || !email || !password || !bio) {
+    if (
+      typeof fullName !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      typeof bio !== "string" ||
+      !fullName.trim() ||
+      !email.trim() ||
+      !password ||
+      !bio.trim()
+    ) {
       return res.json({ success: false, message: "Missing Details" });
     }
 
-    const user = await User.findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedFullName = fullName.trim();
+    const normalizedBio = bio.trim();
+
+    if (
+      normalizedFullName.length > 80 ||
+      normalizedEmail.length > 254 ||
+      normalizedBio.length > 300 ||
+      password.length < 8 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return res.json({
+        success: false,
+        message:
+          "Use a valid email, 8-character password, and shorter profile details",
+      });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
 
     if (user) {
       return res.json({ success: false, message: "Account already exists" });
@@ -25,10 +52,10 @@ export const signup = async (req, res) => {
     const hashedPasswod = await bcrypt.hash(password, salt);
 
     const newUser = await User.create({
-      fullName,
-      email,
+      fullName: normalizedFullName,
+      email: normalizedEmail,
       password: hashedPasswod,
-      bio,
+      bio: normalizedBio,
     });
 
     const token = generateToken(newUser._id);
@@ -50,7 +77,13 @@ export const signup = async (req, res) => {
 export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
-    const userData = await User.findOne({ email });
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.json({ success: false, message: "Invalid credentials" });
+    }
+
+    const userData = await User.findOne({
+      email: email.trim().toLowerCase(),
+    });
 
     if (!userData || typeof password !== "string") {
       return res.json({ success: false, message: "Invalid credentials" });
@@ -131,6 +164,17 @@ export const toggleBlockedUser = async (req, res) => {
 export const updateProfile = async (req, res) => {
   try {
     const { profilePic, bio, fullName } = req.body;
+    if (
+      (profilePic !== undefined && typeof profilePic !== "string") ||
+      (bio !== undefined &&
+        (typeof bio !== "string" || bio.trim().length > 300)) ||
+      (fullName !== undefined &&
+        (typeof fullName !== "string" ||
+          !fullName.trim() ||
+          fullName.trim().length > 80))
+    ) {
+      return res.json({ success: false, message: "Invalid profile details" });
+    }
 
     const userId = req.user._id;
     let updatedUser;
@@ -138,7 +182,10 @@ export const updateProfile = async (req, res) => {
     if (!profilePic) {
       updatedUser = await User.findByIdAndUpdate(
         userId,
-        { bio, fullName },
+        {
+          bio: typeof bio === "string" ? bio.trim() : bio,
+          fullName: typeof fullName === "string" ? fullName.trim() : fullName,
+        },
         { new: true },
       );
     } else {
@@ -148,7 +195,12 @@ export const updateProfile = async (req, res) => {
 
       updatedUser = await User.findByIdAndUpdate(
         userId,
-        { profilePic: upload.secure_url, bio, fullName },
+        {
+          profilePic: upload.secure_url,
+          bio: typeof bio === "string" ? bio.trim() : bio,
+          fullName:
+            typeof fullName === "string" ? fullName.trim() : fullName,
+        },
         { new: true },
       );
     }

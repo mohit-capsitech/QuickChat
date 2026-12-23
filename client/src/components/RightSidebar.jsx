@@ -24,7 +24,7 @@ const RightSidebar = () => {
           <img
             src={selectedUser?.profilePic || assets.avatar_icon}
             alt="profile"
-            className="w-20 aspect-square rounded-full"
+            className="w-20 h-20 shrink-0 rounded-full object-cover"
           />
           <h1 className="px-10 text-xl font-medium mx-auto flex items-center gap-2">
             {!selectedUser.isGroup && onlineUsers.includes(selectedUser._id) && (

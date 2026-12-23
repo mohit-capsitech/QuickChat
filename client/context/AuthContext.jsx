@@ -89,7 +89,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem("token");
         setToken(null);
         setAuthUser(null);
-        axios.defaults.headers.common["token"] = null;
+        axios.defaults.headers.common.Authorization = null;
       }
     } catch (error) {
       toast.error(error.message);
@@ -103,7 +103,7 @@ export const AuthProvider = ({ children }) => {
 
       if (data.success) {
         setAuthUser(data.userData);
-        axios.defaults.headers.common["token"] = data.token;
+        axios.defaults.headers.common.Authorization = `Bearer ${data.token}`;
         hasCheckedAuthRef.current = true;
         setToken(data.token);
         localStorage.setItem("token", data.token);
@@ -129,7 +129,7 @@ export const AuthProvider = ({ children }) => {
     setToken(null);
     setAuthUser(null);
     setOnlineUsers([]);
-    axios.defaults.headers.common["token"] = null;
+    axios.defaults.headers.common.Authorization = null;
     toast.success("Logged out successfully");
   };
 
@@ -152,7 +152,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     if (token && !hasCheckedAuthRef.current) {
       hasCheckedAuthRef.current = true;
-      axios.defaults.headers.common["token"] = token;
+      axios.defaults.headers.common.Authorization = `Bearer ${token}`;
       const timeoutId = setTimeout(checkAuth, 0);
 
       return () => clearTimeout(timeoutId);

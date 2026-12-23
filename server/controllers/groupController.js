@@ -23,8 +23,15 @@ export const createGroup = async (req, res) => {
       ? req.body.memberIds
       : [];
 
-    if (!name) {
+    if (!name || name.length > 80) {
       return res.json({ success: false, message: "Group name is required" });
+    }
+
+    if (memberIds.length > 100) {
+      return res.json({
+        success: false,
+        message: "A group can contain at most 100 selected members",
+      });
     }
 
     const members = [
@@ -119,7 +126,11 @@ export const sendGroupMessage = async (req, res) => {
     const text = typeof req.body.text === "string" ? req.body.text : "";
     const image = req.body.image;
 
-    if ((!text.trim() && !image) || (image && typeof image !== "string")) {
+    if (
+      (!text.trim() && !image) ||
+      text.length > 5000 ||
+      (image && typeof image !== "string")
+    ) {
       return res.json({
         success: false,
         message: "A text message or image is required",

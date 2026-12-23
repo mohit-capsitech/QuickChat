@@ -33,6 +33,12 @@ const messageSchema = new mongoose.Schema(
     ],
     seen: { type: Boolean, default: false },
     seenAt: { type: Date },
+    deliveryStatus: {
+      type: String,
+      enum: ["sent", "delivered", "read"],
+      default: "sent",
+    },
+    deliveredAt: { type: Date },
     deleteAt: { type: Date },
   },
   { timestamps: true }

@@ -37,7 +37,7 @@ const ProfilePage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-cover bg-no-repeat flex items-center justify-center">
+    <div className="min-h-dvh bg-cover bg-no-repeat flex items-center justify-center">
       <button
         type="button"
         onClick={() => navigate(-1)}
@@ -70,7 +70,7 @@ const ProfilePage = () => {
                   : assets.avatar_icon
               }
               alt="profile"
-              className={`w-12 h-12 ${selectedImg && "rounded-full"}`}
+              className="w-12 h-12 rounded-full object-cover"
             />
             upload profile image
           </label>
@@ -98,9 +98,7 @@ const ProfilePage = () => {
           </button>
         </form>
         <img
-          className={`max-w-44 aspect-square rounded-full mx-10 max-sm:mt-10 ${
-            selectedImg && "rounded-full"
-          }`}
+          className="mx-10 h-44 w-44 max-w-[70vw] rounded-full object-cover max-sm:mt-10"
           src={authUser?.profilePic || assets.logo_icon}
           alt="logo"
         />

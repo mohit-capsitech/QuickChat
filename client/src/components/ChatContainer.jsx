@@ -6,6 +6,7 @@ import { AuthContext } from "../../context/AuthContext.js";
 import toast from "react-hot-toast";
 import emojiData from "@emoji-mart/data";
 import Picker from "@emoji-mart/react";
+import { useNavigate } from "react-router-dom";
 
 const EMOJI_GRAPHEME_PATTERN =
   /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Presentation}\u20E3]/u;
@@ -70,17 +71,23 @@ const ChatContainer = () => {
     editMessage,
     deleteMessage,
     reactToMessage,
+    retryMessage,
     forwardMessage,
     emitTyping,
     typingUsers,
+    isOffline,
+    notificationPermission,
+    requestNotificationPermission,
   } = useContext(ChatContext);
 
-  const { authUser, onlineUsers } = useContext(AuthContext);
+  const { authUser, onlineUsers, logout } = useContext(AuthContext);
+  const navigate = useNavigate();
 
   const scrollEnd = useRef();
   const chatAreaRef = useRef();
   const inputRef = useRef();
   const emojiPickerRef = useRef();
+  const mobileMenuRef = useRef();
   const editTextareaRef = useRef();
   const inputSelectionRef = useRef({ start: 0, end: 0 });
   const isSendingRef = useRef(false);
@@ -97,6 +104,45 @@ const ChatContainer = () => {
   const [pendingMedia, setPendingMedia] = useState(null);
   const [mediaViewerUrl, setMediaViewerUrl] = useState(null);
   const [forwardingMessage, setForwardingMessage] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("quickchat-theme") || "default",
+  );
+  const [notificationSound, setNotificationSound] = useState(
+    () => localStorage.getItem("quickchat-notification-sound") !== "off",
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("quickchat-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "quickchat-notification-sound",
+      notificationSound ? "on" : "off",
+    );
+  }, [notificationSound]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const handlePointerDown = (event) => {
+      if (!mobileMenuRef.current?.contains(event.target)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     const textarea = inputRef.current;
@@ -428,38 +474,116 @@ const ChatContainer = () => {
   return selectedUser ? (
     <div className="h-full overflow-scroll relative backdrop-blur-lg">
       {/* --------- header --------- */}
-      <div className="flex items-center gap-3 py-3 mx-4 border-b border-stone-500">
+      <div className="flex min-w-0 items-center gap-2 border-b border-stone-500 px-3 py-2 sm:gap-3 sm:px-4">
         <img
           src={selectedUser.profilePic || assets.avatar_icon}
           alt="profile"
-          className="w-8 rounded-full"
+          className="w-9 h-9 shrink-0 rounded-full object-cover"
         />
-        <p className="flex-1 text-lg text-white flex items-center gap-2">
-          {selectedUser.fullName || selectedUser.name}
-          {!selectedUser.isGroup && onlineUsers.includes(selectedUser._id) && (
-            <span className="w-2 h-2 rounded-full bg-green-500"></span>
-          )}
-        </p>
-        <span className="text-xs text-gray-400">
-          {selectedUser.isGroup
-            ? "Group"
-            : onlineUsers.includes(selectedUser._id)
-            ? "Online"
-            : formatLastSeen(selectedUser.lastSeenAt)}
-        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 truncate text-base text-white sm:text-lg">
+            <span className="truncate">
+              {selectedUser.fullName || selectedUser.name}
+            </span>
+            {!selectedUser.isGroup &&
+              onlineUsers.includes(selectedUser._id) && (
+                <span className="w-2 h-2 shrink-0 rounded-full bg-green-500"></span>
+              )}
+          </p>
+          <span className="block truncate text-[10px] text-gray-400 sm:text-xs">
+            {selectedUser.isGroup
+              ? "Group"
+              : onlineUsers.includes(selectedUser._id)
+              ? "Online"
+              : formatLastSeen(selectedUser.lastSeenAt)}
+          </span>
+        </div>
         <input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search messages"
           aria-label="Search messages"
-          className="w-36 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400"
+          className="w-24 shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400 sm:w-36"
         />
-        <img
+        <button
+          type="button"
           onClick={() => setSelectedUser(null)}
-          src={assets.arrow_icon}
-          alt="arrow"
-          className="md:hidden max-w-7"
-        />
+          aria-label="Back to conversations"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 md:hidden"
+        >
+          <img src={assets.arrow_icon} alt="" className="w-5" />
+        </button>
+        <div ref={mobileMenuRef} className="relative md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+            aria-label="Open chat menu"
+            aria-expanded={mobileMenuOpen}
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+          >
+            <img src={assets.menu_icon} alt="" className="h-5 w-5" />
+          </button>
+          {mobileMenuOpen && (
+            <div className="absolute right-0 top-full z-50 mt-2 w-52 rounded-lg border border-gray-600 bg-[#282142] p-3 text-sm text-gray-100 shadow-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  navigate("/profile");
+                }}
+                className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
+              >
+                Edit profile
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setTheme((current) =>
+                    current === "default" ? "midnight" : "default",
+                  )
+                }
+                className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
+              >
+                Theme: {theme === "default" ? "Default" : "Midnight"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotificationSound((enabled) => !enabled)}
+                className="w-full rounded px-2 py-2 text-left hover:bg-white/10"
+              >
+                Notification sound: {notificationSound ? "On" : "Off"}
+              </button>
+              <button
+                type="button"
+                onClick={requestNotificationPermission}
+                disabled={
+                  notificationPermission === "granted" ||
+                  notificationPermission === "denied" ||
+                  notificationPermission === "unsupported"
+                }
+                className="w-full rounded px-2 py-2 text-left hover:bg-white/10 disabled:text-neutral-400"
+              >
+                {notificationPermission === "granted"
+                  ? "Notifications enabled"
+                  : notificationPermission === "denied"
+                    ? "Notifications blocked"
+                    : notificationPermission === "unsupported"
+                      ? "Notifications unsupported"
+                      : "Enable notifications"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  logout();
+                }}
+                className="w-full rounded px-2 py-2 text-left text-red-300 hover:bg-white/10"
+              >
+                Logout
+              </button>
+            </div>
+          )}
+        </div>
         <img
           src={assets.help_icon}
           alt="icon"
@@ -471,6 +595,14 @@ const ChatContainer = () => {
         ref={chatAreaRef}
         className="flex flex-col h-[calc(100%-120px)] overflow-y-scroll p-3 pb-6"
       >
+        {isOffline && (
+          <p
+            role="status"
+            className="mb-3 rounded-lg bg-amber-500/20 px-3 py-2 text-center text-xs text-amber-200"
+          >
+            Offline — messages will send automatically when connected
+          </p>
+        )}
         {messages
           .filter(
             (message) =>
@@ -504,7 +636,7 @@ const ChatContainer = () => {
                     src={msg.image}
                     alt="image"
                     onClick={() => setMediaViewerUrl(msg.image)}
-                    className="max-w-58 border border-gray-700 rounded-lg overflow-hidden"
+                    className="h-58 w-58 max-w-[70vw] max-h-[70vw] rounded-lg border border-gray-700 object-cover"
                   />
                   {!selectedUser.isGroup && visibleMenuId === msg._id && (
                     <div
@@ -711,22 +843,46 @@ const ChatContainer = () => {
                 </div>
               )}
 
-              {isOwnMessage && !isEditing && msg.text && (
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className={`mb-8 h-4 w-4 shrink-0 ${
-                    msg.seen ? "text-blue-400" : "text-gray-300"
-                  }`}
-                  aria-label={msg.seen ? "Read" : "Sent"}
-                >
-                  <circle cx="8" cy="8" r="6.25" />
-                  <path d="m5.4 8.1 1.7 1.7 3.5-3.6" />
-                </svg>
+              {isOwnMessage && !isEditing && (
+                msg.deliveryStatus === "failed" ? (
+                  <button
+                    type="button"
+                    onClick={() => retryMessage(msg._id)}
+                    className="mb-8 shrink-0 rounded-full border border-red-400/50 px-2 py-1 text-[10px] text-red-300"
+                  >
+                    Retry
+                  </button>
+                ) : msg.deliveryStatus === "queued" ? (
+                  <span className="mb-8 shrink-0 text-[10px] text-amber-300">
+                    Queued
+                  </span>
+                ) : (
+                  <svg
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={`mb-8 h-4 w-4 shrink-0 ${
+                      msg.deliveryStatus === "read"
+                        ? "text-blue-400"
+                        : msg.deliveryStatus === "delivered"
+                          ? "text-green-400"
+                          : "text-gray-300"
+                    }`}
+                    aria-label={
+                      msg.deliveryStatus === "read"
+                        ? "Read"
+                        : msg.deliveryStatus === "delivered"
+                          ? "Delivered"
+                          : "Sent"
+                    }
+                  >
+                    <circle cx="8" cy="8" r="6.25" />
+                    <path d="m5.4 8.1 1.7 1.7 3.5-3.6" />
+                  </svg>
+                )
               )}
 
               {isOwnMessage && msg.seenAt && (
@@ -773,8 +929,8 @@ const ChatContainer = () => {
           </button>
         </div>
       )}
-      <div className="absolute bottom-0 left-0 right-0 flex items-center gap-3 p-3">
-        <div className="relative flex-1 flex items-center bg-gray-100/12 px-3 rounded-full">
+      <div className="absolute bottom-0 left-0 right-0 flex items-center gap-2 p-2 sm:gap-3 sm:p-3">
+        <div className="relative flex min-w-0 flex-1 items-center rounded-full bg-gray-100/12 px-2 sm:px-3">
           <div ref={emojiPickerRef}>
             <button
               type="button"
@@ -815,7 +971,12 @@ const ChatContainer = () => {
               </div>
             )}
             {pendingMedia && (
-              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 p-6">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Preview image"
+                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+              >
                 <div className="rounded-xl bg-gray-900 p-4">
                   <img
                     src={pendingMedia.image}
@@ -837,7 +998,8 @@ const ChatContainer = () => {
               <button
                 type="button"
                 onClick={() => setMediaViewerUrl(null)}
-                className="absolute inset-0 z-50 flex items-center justify-center bg-black/90"
+                aria-label="Close media viewer"
+                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
               >
                 <img
                   src={mediaViewerUrl}
@@ -847,7 +1009,12 @@ const ChatContainer = () => {
               </button>
             )}
             {forwardingMessage && (
-              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Forward message"
+                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+              >
                 <div className="rounded-xl bg-gray-900 p-4">
                   <p className="mb-3 text-white">Forward to</p>
                   {users.map((user) => (
@@ -892,7 +1059,7 @@ const ChatContainer = () => {
             onKeyDown={handleInputKeyDown}
             rows={1}
             placeholder="Send a message"
-            className="flex-1 resize-none overflow-y-auto text-sm p-3 border-none rounded-lg outline-none text-white placeholder-gray-400"
+            className="min-w-0 flex-1 resize-none overflow-y-auto rounded-lg border-none p-3 text-sm text-white outline-none placeholder-gray-400"
           />
           <input
             onChange={handleSendImage}
@@ -906,24 +1073,29 @@ const ChatContainer = () => {
             onClick={handleGifButtonClick}
             aria-label="Send GIF from clipboard"
             title="Send GIF from clipboard"
-            className="mr-2 rounded-md px-1.5 py-1 text-xs font-semibold text-gray-300 transition hover:bg-violet-400/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-gray-300 transition hover:bg-violet-400/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
           >
             GIF
           </button>
-          <label htmlFor="image">
+          <label
+            htmlFor="image"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-violet-400/20"
+          >
             <img
               src={assets.gallery_icon}
               alt="gallery"
-              className="w-5 mr-2 cursor-pointer"
+              className="w-5"
             />
           </label>
         </div>
-        <img
+        <button
+          type="button"
           onClick={handleSendMessage}
-          src={assets.send_button}
-          alt="send"
-          className="w-7 cursor-pointer"
-        />
+          aria-label="Send message"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-violet-400/20"
+        >
+          <img src={assets.send_button} alt="" className="w-7" />
+        </button>
       </div>
     </div>
   ) : (

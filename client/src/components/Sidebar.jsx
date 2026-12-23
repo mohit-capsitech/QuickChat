@@ -102,7 +102,7 @@ const Sidebar = () => {
     >
       <div className="pb-5">
         <div className="flex justify-between items-center">
-          <img src={assets.logo} alt="logo" className="max-w-40" />
+          <img src={assets.logo} alt="logo" className="w-40 max-w-[70%]" />
           <div ref={menuRef} className="relative py-2">
             <button
               type="button"
@@ -266,7 +266,7 @@ const Sidebar = () => {
             <img
               src={user?.profilePic || assets.avatar_icon}
               alt="profile"
-              className="w-8.75 aspect-square rounded-full"
+              className="w-9 h-9 shrink-0 rounded-full object-cover"
             />
             <div className="flex flex-col leading-5">
               <p>{user.fullName}</p>
