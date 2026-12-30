@@ -8,6 +8,9 @@ import ProfilePictureViewer from "./ProfilePictureViewer";
 const Sidebar = () => {
   const {
     getUsers,
+    getAllUsers,
+    allUsers,
+    reopenConversation,
     users,
     getGroups,
     groups,
@@ -34,6 +37,7 @@ const Sidebar = () => {
   const [groupMemberIds, setGroupMemberIds] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [profilePictureUrl, setProfilePictureUrl] = useState(null);
+  const [showAllUsers, setShowAllUsers] = useState(false);
   const menuRef = useRef(null);
 
   const navigate = useNavigate();
@@ -47,7 +51,8 @@ const Sidebar = () => {
   useEffect(() => {
     getUsers();
     getGroups();
-  }, [getGroups, getUsers]);
+    getAllUsers();
+  }, [getAllUsers, getGroups, getUsers]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -98,7 +103,7 @@ const Sidebar = () => {
 
   return (
     <div
-      className={`bg-[#8185B2]/10 h-full p-5 rounded-r-xl overflow-y-scroll text-white ${
+      className={`bg-[#8185B2]/10 h-full p-5 rounded-r-xl overflow-y-scroll text-white relative ${
         selectedUser ? "max-md:hidden" : ""
       }`}
     >
@@ -296,6 +301,64 @@ const Sidebar = () => {
           </div>
         ))}
       </div>
+
+      <button
+        type="button"
+        onClick={() => setShowAllUsers(true)}
+        aria-label="Start a new chat"
+        title="Start a new chat"
+        className="absolute bottom-5 left-5 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-violet-500 text-3xl text-white shadow-lg shadow-violet-950/40 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+      >
+        +
+      </button>
+
+      {showAllUsers && (
+        <div className="absolute inset-0 z-30 flex flex-col bg-[#17132b]/95 p-5 backdrop-blur-md">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">All users</h2>
+            <button
+              type="button"
+              onClick={() => setShowAllUsers(false)}
+              aria-label="Close all users"
+              className="rounded-full px-3 py-1 text-xl text-gray-300 hover:bg-white/10"
+            >
+              x
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            {allUsers.map((user) => (
+              <button
+                type="button"
+                key={user._id}
+                onClick={() => {
+                  reopenConversation(user);
+                  setShowAllUsers(false);
+                  setUnseenMessages((previous) => ({
+                    ...previous,
+                    [user._id]: 0,
+                  }));
+                }}
+                className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-white/10"
+              >
+                <img
+                  src={user.profilePic || assets.avatar_icon}
+                  alt=""
+                  className="h-10 w-10 rounded-full object-cover"
+                />
+                <div className="min-w-0">
+                  <p className="truncate">{user.fullName}</p>
+                  {onlineUsers.includes(user._id) ? (
+                    <span className="text-xs text-green-400">Online</span>
+                  ) : (
+                    <span className="text-xs text-neutral-400">Offline</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <ProfilePictureViewer
         imageUrl={profilePictureUrl}
         alt="User"

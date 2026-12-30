@@ -11,11 +11,13 @@ import {
   markMessageAsDelivered,
   clearConversation,
   deleteConversation,
+  getAllUsers,
 } from "../controllers/messageController.js";
 
 const messageRouter = express.Router();
 
 messageRouter.get("/users", protectRoute, getUsersForSidebar);
+messageRouter.get("/all-users", protectRoute, getAllUsers);
 messageRouter.get("/:id", protectRoute, getMessages);
 messageRouter.put("/mark/:id", protectRoute, markMessageAsSeen);
 messageRouter.put("/delivered/:id", protectRoute, markMessageAsDelivered);

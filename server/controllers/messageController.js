@@ -100,6 +100,19 @@ export const getUsersForSidebar = async (req, res) => {
   }
 };
 
+export const getAllUsers = async (req, res) => {
+  try {
+    const users = await User.find({ _id: { $ne: req.user._id } })
+      .select("-password")
+      .lean();
+
+    res.json({ success: true, users });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
 // Get all messages for selected user
 export const getMessages = async (req, res) => {
   try {
@@ -121,6 +134,15 @@ export const getMessages = async (req, res) => {
     if (clearedAt) {
       messageQuery.createdAt = { $gt: clearedAt };
     }
+
+    await ConversationState.findOneAndUpdate(
+      {
+        userId: myId,
+        conversationType: "direct",
+        targetId: selectedUserId,
+      },
+      { $set: { deletedAt: null } },
+    );
 
     const messages = await Message.find(messageQuery)
       .populate("replyTo", "text image senderId createdAt")

@@ -17,6 +17,7 @@ import {
 export const ChatProvider = ({ children }) => {
   const [messages, setMessages] = useState([]);
   const [users, setUsers] = useState([]);
+  const [allUsers, setAllUsers] = useState([]);
   const [groups, setGroups] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
   const [unseenMessages, setUnseenMessages] = useState({});
@@ -109,6 +110,27 @@ export const ChatProvider = ({ children }) => {
       toast.error(error.message);
     }
   }, [axios]);
+
+  const getAllUsers = useCallback(async () => {
+    try {
+      const { data } = await axios.get("/api/messages/all-users");
+      if (data.success) {
+        setAllUsers(data.users);
+      }
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, [axios]);
+
+  const reopenConversation = useCallback((user) => {
+    setUsers((previousUsers) => {
+      if (previousUsers.some((item) => item._id === user._id)) {
+        return previousUsers;
+      }
+      return [user, ...previousUsers];
+    });
+    setSelectedUser(user);
+  }, []);
 
   const getGroups = useCallback(async () => {
     try {
@@ -217,6 +239,7 @@ export const ChatProvider = ({ children }) => {
         );
         if (!selectedUser.isGroup) {
           moveUserToTop(selectedUser._id, data.newMessage.createdAt);
+          void getUsers();
         }
         return true;
       }
@@ -601,6 +624,7 @@ export const ChatProvider = ({ children }) => {
 
       showDesktopNotification(newMessage);
       moveUserToTop(newMessage.senderId, newMessage.createdAt);
+      void getUsers();
       void axios
         .put(`/api/messages/delivered/${newMessage._id}`)
         .catch((error) =>
@@ -714,7 +738,7 @@ export const ChatProvider = ({ children }) => {
       socket.off("typing", handleTyping);
       socket.off("disconnect", handleDisconnect);
     };
-  }, [axios, moveUserToTop, selectedUser, showDesktopNotification, socket]);
+  }, [axios, getUsers, moveUserToTop, selectedUser, showDesktopNotification, socket]);
 
   useEffect(() => {
     return subscribeToMessages();
@@ -723,9 +747,12 @@ export const ChatProvider = ({ children }) => {
   const value = {
     messages,
     users,
+    allUsers,
     groups,
     selectedUser,
     getUsers,
+    getAllUsers,
+    reopenConversation,
     getGroups,
     createGroup,
     getMessages,
