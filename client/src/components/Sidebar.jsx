@@ -328,15 +328,17 @@ const Sidebar = () => {
         ))}
       </div>
 
-      <button
-        type="button"
-        onClick={() => setShowAllUsers(true)}
-        aria-label="Start a new chat"
-        title="Start a new chat"
-        className="sticky bottom-5 z-10 ml-0 flex h-14 w-14 items-center justify-center rounded-full bg-violet-500 text-3xl text-white shadow-lg shadow-violet-950/40 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
-      >
-        +
-      </button>
+      <div className="sticky bottom-0 z-10 h-14 pointer-events-none">
+        <button
+          type="button"
+          onClick={() => setShowAllUsers(true)}
+          aria-label="View all users"
+          title="View all users"
+          className="pointer-events-auto mt-0 flex h-14 w-14 items-center justify-center rounded-full bg-violet-500 text-3xl text-white shadow-lg shadow-violet-950/40 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+        >
+          +
+        </button>
+      </div>
 
       {showAllUsers && (
         <div className="absolute inset-0 z-30 flex flex-col bg-[#17132b]/95 p-5 backdrop-blur-md">
