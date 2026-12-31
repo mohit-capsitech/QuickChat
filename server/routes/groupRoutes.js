@@ -7,6 +7,7 @@ import {
   sendGroupMessage,
   clearGroupConversation,
   leaveGroup,
+  deleteGroup,
 } from "../controllers/groupController.js";
 
 const groupRouter = express.Router();
@@ -17,5 +18,6 @@ groupRouter.get("/:id/messages", protectRoute, getGroupMessages);
 groupRouter.post("/:id/messages", protectRoute, sendGroupMessage);
 groupRouter.delete("/:id/clear", protectRoute, clearGroupConversation);
 groupRouter.delete("/:id/leave", protectRoute, leaveGroup);
+groupRouter.delete("/:id", protectRoute, deleteGroup);
 
 export default groupRouter;

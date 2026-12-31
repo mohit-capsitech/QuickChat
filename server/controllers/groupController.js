@@ -23,6 +23,23 @@ export const createGroup = async (req, res) => {
     const memberIds = Array.isArray(req.body.memberIds)
       ? req.body.memberIds
       : [];
+    const creationKey =
+      typeof req.body.creationKey === "string"
+        ? req.body.creationKey.trim().slice(0, 128)
+        : "";
+
+    if (creationKey) {
+      const existingGroup = await Group.findOne({
+        creationKey,
+        createdBy: req.user._id,
+      }).lean();
+      if (existingGroup) {
+        return res.json({
+          success: true,
+          group: withGroupFlag(existingGroup),
+        });
+      }
+    }
 
     if (!name || name.length > 80) {
       return res.json({ success: false, message: "Group name is required" });
@@ -53,6 +70,7 @@ export const createGroup = async (req, res) => {
       name,
       members,
       createdBy: req.user._id,
+      ...(creationKey ? { creationKey } : {}),
     });
 
     res.json({
@@ -166,6 +184,53 @@ export const leaveGroup = async (req, res) => {
     });
 
     res.json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const deleteGroup = async (req, res) => {
+  try {
+    const group = await Group.findOne({
+      _id: req.params.id,
+      members: req.user._id,
+    }).lean();
+
+    if (!group) {
+      return res.json({ success: false, message: "Group not found" });
+    }
+
+    const isCreator =
+      String(group.createdBy) === String(req.user._id);
+
+    if (isCreator) {
+      await Promise.all([
+        Group.deleteOne({ _id: group._id }),
+        GroupMessage.deleteMany({ groupId: group._id }),
+        ConversationState.deleteMany({
+          conversationType: "group",
+          targetId: group._id,
+        }),
+      ]);
+      emitToGroup(req.params.id, "groupDeleted", { _id: String(group._id) });
+    } else {
+      await Group.updateOne(
+        { _id: group._id },
+        { $pull: { members: req.user._id } },
+      );
+      await ConversationState.deleteMany({
+        userId: req.user._id,
+        conversationType: "group",
+        targetId: group._id,
+      });
+      emitToGroup(req.params.id, "groupMemberLeft", {
+        _id: String(group._id),
+        userId: String(req.user._id),
+      });
+    }
+
+    res.json({ success: true, deleted: isCreator });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });

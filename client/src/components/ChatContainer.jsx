@@ -589,7 +589,7 @@ const ChatContainer = () => {
           aria-label="Search messages"
           className="hidden w-36 shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs text-white outline-none placeholder:text-gray-400 md:block"
         />
-        <div ref={mobileMenuRef} className="relative md:hidden">
+        <div ref={mobileMenuRef} className="relative">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((open) => !open)}
@@ -619,7 +619,7 @@ const ChatContainer = () => {
                 }}
                 className="w-full rounded px-2 py-2 text-left text-red-300 hover:bg-white/10"
               >
-                Delete chat
+                {selectedUser.isGroup ? "Delete group" : "Delete user"}
               </button>
               {!selectedUser.isGroup && (
                 <button
@@ -661,7 +661,9 @@ const ChatContainer = () => {
             <h2 className="text-lg font-medium">
               {confirmAction === "clear"
                 ? "Clear this chat?"
-                : "Delete this chat?"}
+                : selectedUser.isGroup
+                  ? "Delete this group?"
+                  : "Delete this user chat?"}
             </h2>
             <p className="mt-2 text-sm text-gray-300">
               {confirmAction === "clear"

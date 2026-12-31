@@ -147,9 +147,13 @@ export const ChatProvider = ({ children }) => {
     }
   }, [axios, socket]);
 
-  const createGroup = async ({ name, memberIds }) => {
+  const createGroup = async ({ name, memberIds, creationKey }) => {
     try {
-      const { data } = await axios.post("/api/groups", { name, memberIds });
+      const { data } = await axios.post("/api/groups", {
+        name,
+        memberIds,
+        creationKey,
+      });
 
       if (data.success) {
         setGroups((previousGroups) => [data.group, ...previousGroups]);
@@ -463,7 +467,7 @@ export const ChatProvider = ({ children }) => {
 
     try {
       const endpoint = selectedUser.isGroup
-        ? `/api/groups/${selectedUser._id}/leave`
+        ? `/api/groups/${selectedUser._id}`
         : `/api/messages/conversation/${selectedUser._id}`;
       const { data } = await axios.delete(endpoint);
 
@@ -708,6 +712,17 @@ export const ChatProvider = ({ children }) => {
       }
     };
 
+    const handleGroupDeleted = ({ _id }) => {
+      setGroups((previousGroups) =>
+        previousGroups.filter((group) => String(group._id) !== String(_id)),
+      );
+      if (selectedUser?.isGroup && String(selectedUser._id) === String(_id)) {
+        setMessages([]);
+        setSelectedUser(null);
+        toast("Group deleted");
+      }
+    };
+
     const handleTyping = ({ senderId, isTyping }) => {
       setTypingUsers((prevTypingUsers) => ({
         ...prevTypingUsers,
@@ -725,6 +740,7 @@ export const ChatProvider = ({ children }) => {
     socket.on("messageSeen", handleMessageSeen);
     socket.on("messageDelivered", handleMessageDelivered);
     socket.on("newGroupMessage", handleNewGroupMessage);
+    socket.on("groupDeleted", handleGroupDeleted);
     socket.on("typing", handleTyping);
     socket.on("disconnect", handleDisconnect);
 
@@ -735,6 +751,7 @@ export const ChatProvider = ({ children }) => {
       socket.off("messageSeen", handleMessageSeen);
       socket.off("messageDelivered", handleMessageDelivered);
       socket.off("newGroupMessage", handleNewGroupMessage);
+      socket.off("groupDeleted", handleGroupDeleted);
       socket.off("typing", handleTyping);
       socket.off("disconnect", handleDisconnect);
     };

@@ -15,6 +15,11 @@ const groupSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    creationKey: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
   },
   { timestamps: true },
 );

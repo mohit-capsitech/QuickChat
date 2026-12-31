@@ -39,6 +39,9 @@ const Sidebar = () => {
   const [profilePictureUrl, setProfilePictureUrl] = useState(null);
   const [showAllUsers, setShowAllUsers] = useState(false);
   const menuRef = useRef(null);
+  const isCreatingGroupRef = useRef(false);
+  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+  const [groupCreationKey, setGroupCreationKey] = useState("");
 
   const navigate = useNavigate();
 
@@ -88,9 +91,14 @@ const Sidebar = () => {
 
   const handleCreateGroup = async (event) => {
     event.preventDefault();
+    if (isCreatingGroupRef.current) return;
+    isCreatingGroupRef.current = true;
+    setIsCreatingGroup(true);
+
     const group = await createGroup({
       name: groupName,
       memberIds: groupMemberIds,
+      creationKey: groupCreationKey,
     });
 
     if (group) {
@@ -98,7 +106,11 @@ const Sidebar = () => {
       setShowCreateGroup(false);
       setGroupName("");
       setGroupMemberIds([]);
+      setGroupCreationKey("");
     }
+
+    isCreatingGroupRef.current = false;
+    setIsCreatingGroup(false);
   };
 
   return (
@@ -194,7 +206,20 @@ const Sidebar = () => {
       <div className="mb-4">
         <button
           type="button"
-          onClick={() => setShowCreateGroup((show) => !show)}
+          onClick={() => {
+            setShowCreateGroup((show) => {
+              const next = !show;
+              if (next) {
+                setGroupCreationKey(
+                  globalThis.crypto?.randomUUID?.() ||
+                    `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                );
+              } else {
+                setGroupCreationKey("");
+              }
+              return next;
+            });
+          }}
           className="w-full rounded-full bg-violet-500/30 px-4 py-2 text-sm"
         >
           {showCreateGroup ? "Cancel group" : "Create group"}
@@ -233,9 +258,10 @@ const Sidebar = () => {
             </div>
             <button
               type="submit"
-              className="w-full rounded-md bg-violet-500 px-3 py-2 text-sm"
+              disabled={isCreatingGroup}
+              className="w-full rounded-md bg-violet-500 px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Create
+              {isCreatingGroup ? "Creating..." : "Create"}
             </button>
           </form>
         )}
@@ -307,7 +333,7 @@ const Sidebar = () => {
         onClick={() => setShowAllUsers(true)}
         aria-label="Start a new chat"
         title="Start a new chat"
-        className="absolute bottom-5 left-5 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-violet-500 text-3xl text-white shadow-lg shadow-violet-950/40 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+        className="sticky bottom-5 z-10 ml-0 flex h-14 w-14 items-center justify-center rounded-full bg-violet-500 text-3xl text-white shadow-lg shadow-violet-950/40 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
       >
         +
       </button>
