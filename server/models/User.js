@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema(
         ref: "User",
       },
     ],
+    failedLoginAttempts: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

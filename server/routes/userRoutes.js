@@ -7,6 +7,7 @@ import {
   signup,
   updateProfile,
   toggleBlockedUser,
+  deleteAccount,
 } from "../controllers/userController.js";
 import { protectRoute } from "../middleware/auth.js";
 
@@ -26,6 +27,7 @@ const authLimiter = rateLimit({
 userRouter.post("/signup", authLimiter, signup);
 userRouter.post("/login", authLimiter, login);
 userRouter.put("/update-profile", protectRoute, updateProfile);
+userRouter.delete("/account", protectRoute, deleteAccount);
 userRouter.get("/check", protectRoute, checkAuth);
 userRouter.get("/online-users", protectRoute, getOnlineUsers);
 userRouter.put("/block/:id", protectRoute, toggleBlockedUser);

@@ -5,13 +5,31 @@ import { AuthContext } from "../../context/AuthContext.js";
 import ProfilePictureViewer from "../components/ProfilePictureViewer";
 
 const ProfilePage = () => {
-  const { authUser, updateProfile } = useContext(AuthContext);
+  const { authUser, updateProfile, deleteAccount } = useContext(AuthContext);
 
   const [selectedImg, setSelectedImg] = useState(null);
   const navigate = useNavigate();
   const [name, setName] = useState(authUser.fullName);
   const [bio, setBio] = useState(authUser.bio);
   const [profilePictureUrl, setProfilePictureUrl] = useState(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDeleteAccount = async (event) => {
+    event.preventDefault();
+    if (!deletePassword || isDeleting) return;
+
+    setIsDeleting(true);
+    const deleted = await deleteAccount(deletePassword);
+    setIsDeleting(false);
+
+    if (deleted) {
+      setShowDeleteConfirm(false);
+      setDeletePassword("");
+      navigate("/login");
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -98,6 +116,13 @@ const ProfilePage = () => {
           >
             Save
           </button>
+          <button
+            type="button"
+            onClick={() => setShowDeleteConfirm(true)}
+            className="border border-red-400/60 text-red-300 p-2 rounded-full text-sm cursor-pointer hover:bg-red-500/10"
+          >
+            Delete account
+          </button>
         </form>
         <button
           type="button"
@@ -114,6 +139,54 @@ const ProfilePage = () => {
           />
         </button>
       </div>
+      {showDeleteConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm account deletion"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => {
+            if (!isDeleting) setShowDeleteConfirm(false);
+          }}
+        >
+          <form
+            onSubmit={handleDeleteAccount}
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-gray-600 bg-[#282142] p-5 text-white shadow-xl"
+          >
+            <h2 className="text-lg font-medium">Delete your account?</h2>
+            <p className="mt-2 text-sm text-gray-300">
+              This permanently deletes your account, messages, and groups.
+            </p>
+            <input
+              value={deletePassword}
+              onChange={(event) => setDeletePassword(event.target.value)}
+              type="password"
+              required
+              autoFocus
+              placeholder="Enter password"
+              className="mt-4 w-full rounded-md border border-gray-500 bg-white/10 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-violet-500"
+            />
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+                className="rounded-full px-4 py-2 text-sm text-gray-300 hover:bg-white/10 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isDeleting}
+                className="rounded-full bg-red-500 px-4 py-2 text-sm text-white hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isDeleting ? "Deleting..." : "Delete account"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       <ProfilePictureViewer
         imageUrl={profilePictureUrl}
         alt="Your"

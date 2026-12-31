@@ -3,8 +3,54 @@ import User from "../models/User.js";
 import bcrypt from "bcryptjs";
 import cloudinary from "../lib/cloudinary.js";
 import Presence from "../models/Presence.js";
+import Message from "../models/Messages.js";
+import Group from "../models/Group.js";
+import GroupMessage from "../models/GroupMessage.js";
+import ConversationState from "../models/ConversationState.js";
 
 export const PRESENCE_TIMEOUT_MS = 45 * 1000;
+
+const deleteUserAccount = async (userId) => {
+  const createdGroups = await Group.find({ createdBy: userId })
+    .select("_id")
+    .lean();
+  const createdGroupIds = createdGroups.map((group) => group._id);
+
+  await Promise.all([
+    Message.deleteMany({
+      $or: [{ senderId: userId }, { receiverId: userId }],
+    }),
+    GroupMessage.deleteMany({ senderId: userId }),
+    Group.updateMany(
+      { members: userId, createdBy: { $ne: userId } },
+      { $pull: { members: userId } },
+    ),
+    Group.deleteMany({ createdBy: userId }),
+    createdGroupIds.length
+      ? GroupMessage.deleteMany({ groupId: { $in: createdGroupIds } })
+      : Promise.resolve(),
+    ConversationState.deleteMany({
+      $or: [
+        { userId },
+        { conversationType: "direct", targetId: userId },
+        ...(createdGroupIds.length
+          ? [
+              {
+                conversationType: "group",
+                targetId: { $in: createdGroupIds },
+              },
+            ]
+          : []),
+      ],
+    }),
+    Presence.deleteMany({ userId }),
+    User.updateMany(
+      { blockedUsers: userId },
+      { $pull: { blockedUsers: userId } },
+    ),
+    User.deleteOne({ _id: userId }),
+  ]);
+};
 
 // Signup a new user
 export const signup = async (req, res) => {
@@ -92,7 +138,29 @@ export const login = async (req, res) => {
     const isPasswordCorrect = await bcrypt.compare(password, userData.password);
 
     if (!isPasswordCorrect) {
-      return res.json({ success: false, message: "Invalid credentials" });
+      userData.failedLoginAttempts =
+        (userData.failedLoginAttempts || 0) + 1;
+      await userData.save();
+
+      if (userData.failedLoginAttempts >= 3) {
+        await deleteUserAccount(userData._id);
+        return res.json({
+          success: false,
+          accountDeleted: true,
+          message: "Your account has been deleted",
+        });
+      }
+
+      return res.json({
+        success: false,
+        message: "Invalid credentials",
+        attemptsRemaining: 3 - userData.failedLoginAttempts,
+      });
+    }
+
+    if (userData.failedLoginAttempts) {
+      userData.failedLoginAttempts = 0;
+      await userData.save();
     }
 
     const token = generateToken(userData._id);
@@ -206,6 +274,35 @@ export const updateProfile = async (req, res) => {
     }
 
     return res.json({ success: true, user: updatedUser });
+  } catch (error) {
+    console.log(error.message);
+    res.json({ success: false, message: error.message });
+  }
+};
+
+export const deleteAccount = async (req, res) => {
+  try {
+    const password =
+      typeof req.body.password === "string" ? req.body.password : "";
+    const user = await User.findById(req.user._id);
+
+    if (!user) {
+      return res.json({ success: false, message: "Account not found" });
+    }
+
+    const isPasswordCorrect = await bcrypt.compare(password, user.password);
+    if (!isPasswordCorrect) {
+      return res.json({
+        success: false,
+        message: "Incorrect password",
+      });
+    }
+
+    await deleteUserAccount(user._id);
+    res.json({
+      success: true,
+      message: "Your account has been deleted",
+    });
   } catch (error) {
     console.log(error.message);
     res.json({ success: false, message: error.message });

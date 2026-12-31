@@ -111,7 +111,11 @@ export const AuthProvider = ({ children }) => {
         toast.success(data.message);
         return true;
       } else {
-        toast.error(data.message);
+        if (data.accountDeleted) {
+          toast.success(data.message);
+        } else {
+          toast.error(data.message);
+        }
       }
     } catch (error) {
       toast.error(
@@ -148,6 +152,37 @@ export const AuthProvider = ({ children }) => {
       }
     } catch (error) {
       toast.error(error.message);
+    }
+
+    return false;
+  };
+
+  const deleteAccount = async (password) => {
+    try {
+      const { data } = await axios.delete("/api/auth/account", {
+        data: { password },
+      });
+
+      if (data.success) {
+        socketRef.current?.disconnect();
+        socketRef.current = null;
+        setSocket(null);
+        localStorage.removeItem("token");
+        setToken(null);
+        setAuthUser(null);
+        setOnlineUsers([]);
+        axios.defaults.headers.common.Authorization = null;
+        toast.success(data.message);
+        return true;
+      }
+
+      toast.error(data.message);
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          error.message ||
+          "Could not delete account",
+      );
     }
 
     return false;
@@ -191,6 +226,7 @@ export const AuthProvider = ({ children }) => {
     login,
     logout,
     updateProfile,
+    deleteAccount,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
